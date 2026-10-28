@@ -1,4 +1,18 @@
 import SwiftUI
+import UIKit
+
+// Every screen draws its own FinderNavBar and hides the system bar, which also disables UIKit's
+// edge-swipe back gesture. Re-attach the gesture so swiping from the left edge still pops the stack.
+extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
+    override open func viewDidLoad() {
+        super.viewDidLoad()
+        interactivePopGestureRecognizer?.delegate = self
+        interactivePopGestureRecognizer?.isEnabled = true
+    }
+    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        viewControllers.count > 1
+    }
+}
 
 @main
 struct FindersApp: App {
