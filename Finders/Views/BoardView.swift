@@ -45,10 +45,10 @@ struct BoardView: View {
             }.refreshable { await load() }
                 .overlay(alignment: .bottomTrailing) {
                     Button { showsCompose = true } label: {
-                        Image(systemName: "plus").font(.system(size: 24))
-                            .foregroundStyle(.white).frame(width: 56, height: 56)
-                            .background(FinderTheme.green, in: RoundedRectangle(cornerRadius: 16))
-                            .shadow(color: .black.opacity(0.15), radius: 3, y: 2)
+                        Image(systemName: "plus").font(.system(size: 24, weight: .semibold))
+                            .foregroundStyle(.white).frame(width: 58, height: 58)
+                            .background(FinderTheme.green, in: Circle())
+                            .shadow(color: FinderTheme.green.opacity(0.35), radius: 8, y: 4)
                     }.accessibilityLabel("게시글 작성").padding(16)
                 }
         }
@@ -60,15 +60,13 @@ struct BoardView: View {
     }
     private var topBar: some View {
         HStack(spacing: 0) {
-            Button(action: onProfile) {
-                AndroidIcon(kind: .account).frame(width: 34, height: 34).frame(width: 44, height: 44)
-            }.accessibilityLabel("마이페이지").foregroundStyle(.white.opacity(0.9))
+            FinderIconButton(systemName: "person.crop.circle", label: "마이페이지", size: 24, weight: .regular,
+                             tint: .white, fill: .white.opacity(0.16), action: onProfile)
             Text(type == .found ? "습득물 캠퍼스맵" : "분실물 게시판")
                 .finderFont(18, .bold).foregroundStyle(.white).frame(maxWidth: .infinity)
-            Button { showsSearch = true } label: {
-                Text("⌕").finderFont(36).foregroundStyle(.white.opacity(0.85)).frame(width: 44, height: 44)
-            }.accessibilityLabel("검색")
-        }.padding(.horizontal, 18).frame(height: 56).background(FinderTheme.green)
+            FinderIconButton(systemName: "magnifyingglass", label: "검색", size: 20, weight: .semibold,
+                             tint: .white, fill: .white.opacity(0.16)) { showsSearch = true }
+        }.padding(.horizontal, 12).frame(height: 56).background(FinderTheme.green)
     }
     @MainActor private func load() async {
         let current = UUID(); generation = current; loading = true; error = nil
@@ -95,19 +93,36 @@ struct SearchView: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Button { dismiss() } label: { Text("‹").finderFont(36, .light).foregroundStyle(.black) }.accessibilityLabel("뒤로가기")
-                TextField("물건 이름, 장소, 태그 검색", text: $keyword).finderFont(12)
-                    .focused($focused).submitLabel(.search).onSubmit { focused = false }
-                    .padding(.horizontal, 16).frame(height: 56).background(FinderTheme.canvas, in: RoundedRectangle(cornerRadius: 6))
-                Text("⌕").finderFont(34).foregroundStyle(Color(hex: 0x8F8F8F)).padding(.leading, 2)
-            }.padding(.horizontal, 16).padding(.vertical, 10).background(.white)
+            HStack(spacing: 6) {
+                FinderIconButton(systemName: "chevron.left", label: "뒤로가기", size: 19, weight: .semibold) { dismiss() }
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .semibold)).foregroundStyle(FinderTheme.textGray)
+                    TextField("물건 이름, 장소, 종류 검색", text: $keyword).finderFont(15)
+                        .focused($focused).submitLabel(.search).onSubmit { focused = false }
+                    if !keyword.isEmpty {
+                        Button { keyword = "" } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 17)).foregroundStyle(Color(hex: 0xBDBDBD))
+                                .frame(width: 32, height: 44).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityLabel("검색어 지우기")
+                    }
+                }.padding(.leading, 14).padding(.trailing, 6).frame(height: 46)
+                    .background(FinderTheme.canvas, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(focused ? FinderTheme.green.opacity(0.6) : .clear, lineWidth: 1.5))
+                    .padding(.trailing, 12)
+            }.padding(.leading, 8).padding(.vertical, 8).background(.white)
+                .overlay(alignment: .bottom) { Rectangle().fill(Color.black.opacity(0.06)).frame(height: 0.5) }
             if let error { ErrorNotice(message: error, retry: { Task { await load() } }).padding(16) }
             if keyword.trimmed.isEmpty || filtered.isEmpty {
-                VStack(spacing: 14) {
-                    if keyword.trimmed.isEmpty { Text("⌕").finderFont(70).foregroundStyle(Color(hex: 0xE0E0E0)) }
-                    Text(keyword.trimmed.isEmpty ? "검색어를 입력해보세요" : "검색 결과가 없습니다.").finderFont(15, .medium)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 16) {
+                    Image(systemName: keyword.trimmed.isEmpty ? "magnifyingglass" : "tray")
+                        .font(.system(size: 44, weight: .light)).foregroundStyle(Color(hex: 0xC9CFC9))
+                    Text(keyword.trimmed.isEmpty ? "찾는 물건이나 장소를 검색해보세요" : "검색 결과가 없습니다")
+                        .finderFont(15, .medium).foregroundStyle(Color(hex: 0x6F6F6F))
+                    if keyword.trimmed.isEmpty {
+                        Text("제목, 종류, 건물 이름으로 분실물과 습득물을 함께 찾습니다.").finderFont(13).foregroundStyle(FinderTheme.textGray)
+                            .multilineTextAlignment(.center)
+                    }
+                }.padding(.horizontal, 40).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 12) {

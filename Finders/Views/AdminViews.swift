@@ -79,7 +79,7 @@ struct AdminDashboardView: View {
             if let countText {
                 Text(countText).finderFont(12, .bold).foregroundStyle(AdminColor.deepGreen)
             } else {
-                Text("›").finderFont(26).foregroundStyle(AdminColor.textGray)
+                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color(hex: 0xC4C4C4))
             }
         }.padding(18).frame(maxWidth: .infinity).background(.white, in: RoundedRectangle(cornerRadius: 14))
             .shadow(color: .black.opacity(0.08), radius: 1, y: 1).contentShape(RoundedRectangle(cornerRadius: 14))

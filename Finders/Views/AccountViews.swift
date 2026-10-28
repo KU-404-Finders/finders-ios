@@ -294,12 +294,12 @@ struct ProfileView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Button(action: onHome) {
-                    Image(systemName: "house").font(.system(size: 25)).frame(width: 44, height: 44)
-                }.accessibilityLabel("홈으로 이동")
+                FinderIconButton(systemName: "house", label: "홈으로 이동", size: 21, weight: .medium,
+                                 tint: .white, fill: .white.opacity(0.16), action: onHome)
                 Text("마이페이지").font(accountFont(18, "Bold")).frame(maxWidth: .infinity)
-                Button(action: onSearch) { Text("⌕").font(accountFont(36)).frame(width: 44, height: 44) }
-            }.foregroundStyle(.white).padding(.horizontal, 18).frame(height: 56).background(AccountColors.green)
+                FinderIconButton(systemName: "magnifyingglass", label: "검색", size: 20, weight: .semibold,
+                                 tint: .white, fill: .white.opacity(0.16), action: onSearch)
+            }.foregroundStyle(.white).padding(.horizontal, 12).frame(height: 56).background(AccountColors.green)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     profileCard
@@ -333,7 +333,7 @@ struct ProfileView: View {
                                 Text("관리자 페이지").font(accountFont(16, "Bold")).foregroundStyle(Color(white: 34 / 255))
                                 Text("신고, 사용자 및 게시글을 관리합니다.").font(accountFont(12)).foregroundStyle(Color(white: 136 / 255))
                             }.frame(maxWidth: .infinity, alignment: .leading)
-                            Text("›").font(accountFont(28, "Bold")).foregroundStyle(AccountColors.green)
+                            Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(AccountColors.green)
                         }.padding(18).background(.white, in: RoundedRectangle(cornerRadius: 10))
                             .shadow(color: .black.opacity(0.06), radius: 1, y: 1).contentShape(RoundedRectangle(cornerRadius: 10))
                     }.buttonStyle(.plain)
@@ -488,16 +488,7 @@ private struct MyPostsView: View {
 private struct AccountBackBar: View {
     var title = ""
     let action: () -> Void
-    var body: some View {
-        HStack(spacing: 14) {
-            Button(action: action) {
-                Image("img_left_arrow").resizable().scaledToFit().frame(width: 20, height: 20)
-                    .frame(width: 24, height: 44)
-            }.accessibilityLabel("back")
-            if !title.isEmpty { Text(title).font(accountFont(20, "Medium")) }
-            Spacer(minLength: 0)
-        }.padding(.leading, 18).frame(height: 56).background(.white)
-    }
+    var body: some View { FinderNavBar(title: title, onBack: action) }
 }
 
 private struct AccountDialog: View {

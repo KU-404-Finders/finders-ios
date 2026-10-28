@@ -153,19 +153,81 @@ struct ItemCard: View {
     }
 }
 
+/// 44pt circular icon button: the minimum comfortable touch target for bars and toolbars.
+struct FinderIconButton: View {
+    let systemName: String
+    let label: String
+    var size: CGFloat = 20
+    var weight: Font.Weight = .medium
+    var tint: Color = FinderTheme.ink
+    var fill: Color = .clear
+    var diameter: CGFloat = 44
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName).font(.system(size: size, weight: weight)).foregroundStyle(tint)
+                .frame(width: diameter, height: diameter).background(fill, in: Circle()).contentShape(Circle())
+        }.buttonStyle(.plain).accessibilityLabel(label)
+    }
+}
+
+/// Shared navigation bar: chevron back with a full 44pt target, title/subtitle, optional trailing actions.
+struct FinderNavBar<Trailing: View>: View {
+    let title: String
+    var subtitle: String? = nil
+    var background: Color = .white
+    var onBack: (() -> Void)? = nil
+    @ViewBuilder var trailing: () -> Trailing
+    @Environment(\.dismiss) private var dismiss
+
+    init(title: String, subtitle: String? = nil, background: Color = .white, onBack: (() -> Void)? = nil,
+         @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.title = title; self.subtitle = subtitle; self.background = background; self.onBack = onBack; self.trailing = trailing
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            FinderIconButton(systemName: "chevron.left", label: "뒤로가기", size: 19, weight: .semibold) {
+                if let onBack { onBack() } else { dismiss() }
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).finderFont(subtitle == nil ? 20 : 17, .bold).foregroundStyle(Color(hex: 0x1E1E1E)).lineLimit(1)
+                if let subtitle { Text(subtitle).finderFont(12).foregroundStyle(FinderTheme.textGray).lineLimit(1) }
+            }
+            Spacer(minLength: 8)
+            trailing()
+        }.padding(.horizontal, 8).frame(height: 56).background(background)
+            .overlay(alignment: .bottom) { Rectangle().fill(Color.black.opacity(0.06)).frame(height: 0.5) }
+    }
+}
+
+extension FinderNavBar where Trailing == EmptyView {
+    init(title: String, subtitle: String? = nil, background: Color = .white, onBack: (() -> Void)? = nil) {
+        self.init(title: title, subtitle: subtitle, background: background, onBack: onBack) { EmptyView() }
+    }
+}
+
+/// Kept for call sites that predate FinderNavBar.
 struct AndroidBackBar: View {
     let title: String
-    var background = FinderTheme.canvas
+    var background: Color = .white
     var onBack: (() -> Void)? = nil
-    @Environment(\.dismiss) private var dismiss
+    var body: some View { FinderNavBar(title: title, background: background, onBack: onBack) }
+}
+
+/// Circular avatar with a brand gradient and a symbol, used for chat rooms and comments.
+struct FinderAvatar: View {
+    let systemName: String
+    var diameter: CGFloat = 52
+    var muted = false
     var body: some View {
-        HStack(spacing: 8) {
-            Button { if let onBack { onBack() } else { dismiss() } } label: {
-                Image("img_left_arrow").resizable().scaledToFit().frame(width: 24, height: 24)
-            }.accessibilityLabel("뒤로가기")
-            Text(title).finderFont(22, .bold).foregroundStyle(Color(hex: 0x1E1E1E))
-            Spacer()
-        }.padding(.horizontal, 10).frame(height: 56).background(background)
+        ZStack {
+            Circle().fill(muted
+                ? AnyShapeStyle(Color(hex: 0xECEFEC))
+                : AnyShapeStyle(LinearGradient(colors: [Color(hex: 0x2E8A3C), FinderTheme.green], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            Image(systemName: systemName).font(.system(size: diameter * 0.42, weight: .semibold))
+                .foregroundStyle(muted ? FinderTheme.textGray : .white)
+        }.frame(width: diameter, height: diameter).accessibilityHidden(true)
     }
 }
 

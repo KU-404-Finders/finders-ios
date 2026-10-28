@@ -331,15 +331,7 @@ private struct PostLocationPicker: View {
 private struct PostEditorHeader: View {
     let title: String
     let onBack: () -> Void
-    var body: some View {
-        HStack(spacing: 8) {
-            Button(action: onBack) {
-                Image("img_left_arrow").resizable().scaledToFit().frame(width: 24, height: 24)
-            }.buttonStyle(.plain).accessibilityLabel("뒤로가기")
-            Text(title).finderFont(22, .bold).foregroundStyle(Color(white: 30 / 255))
-            Spacer()
-        }.padding(.horizontal, 10).frame(height: 56).background(PostEditorColor.field)
-    }
+    var body: some View { FinderNavBar(title: title, onBack: onBack) }
 }
 private struct PostEditorSegments: View {
     let left: String

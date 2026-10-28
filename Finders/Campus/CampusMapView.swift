@@ -11,25 +11,62 @@ struct CampusMapView: View {
     var buildingTapToleranceMeters: Double = 0.8
 
     private let store = CampusStore.shared
+    private static let zoomRange: ClosedRange<CGFloat> = 0.75...4
     @State private var zoom: CGFloat = 1
     @State private var pan: CGSize = .zero
     @GestureState private var drag: CGSize = .zero
+    @GestureState private var pinch: CGFloat = 1
+    @State private var pinchAnchor: UnitPoint = .center
     private var mapPoints: [CampusCoordinate] {
         store.mapGeometry.points
     }
+    private func clampZoom(_ value: CGFloat) -> CGFloat { min(max(value, Self.zoomRange.lowerBound), Self.zoomRange.upperBound) }
+
+    /// Projection for the current gesture state. A pinch zooms around the fingers' start point so the
+    /// map does not jump; the committed zoom/pan is re-derived from the same math in `commitPinch`.
+    private func projection(size: CGSize, pinch: CGFloat, drag: CGSize) -> AndroidCampusProjection {
+        let target = clampZoom(zoom * pinch)
+        guard target != zoom else {
+            return AndroidCampusProjection(points: mapPoints, size: size, zoom: zoom,
+                                           pan: CGSize(width: pan.width + drag.width, height: pan.height + drag.height))
+        }
+        let base = AndroidCampusProjection(points: mapPoints, size: size, zoom: zoom, pan: pan)
+        let anchor = CGPoint(x: pinchAnchor.x * size.width, y: pinchAnchor.y * size.height)
+        let ratio = target / zoom
+        let origin = CGPoint(x: anchor.x - (anchor.x - base.origin.x) * ratio, y: anchor.y - (anchor.y - base.origin.y) * ratio)
+        let scaled = AndroidCampusProjection(points: mapPoints, size: size, zoom: target, pan: .zero)
+        let nextPan = CGSize(width: origin.x - (size.width - scaled.content.width) / 2 + drag.width,
+                             height: origin.y - (size.height - scaled.content.height) / 2 + drag.height)
+        return AndroidCampusProjection(points: mapPoints, size: size, zoom: target, pan: nextPan)
+    }
+    private func commitPinch(_ magnification: CGFloat, size: CGSize) {
+        let result = projection(size: size, pinch: magnification, drag: .zero)
+        zoom = clampZoom(zoom * magnification)
+        pan = result.clamp(CGSize(width: result.origin.x - (size.width - result.content.width) / 2,
+                                  height: result.origin.y - (size.height - result.content.height) / 2))
+    }
+
     var body: some View {
         GeometryReader { proxy in
-            let projection = AndroidCampusProjection(points: mapPoints, size: proxy.size, zoom: zoom,
-                pan: CGSize(width: pan.width + drag.width, height: pan.height + drag.height))
+            let projection = projection(size: proxy.size, pinch: pinch, drag: drag)
             ZStack(alignment: .bottomTrailing) {
                 Color(hex: 0xEEF3EA)
                 Canvas { context, _ in drawMap(context, projection: projection) }
                     .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 8)
+                    .gesture(DragGesture(minimumDistance: 6)
                         .updating($drag) { value, state, _ in state = value.translation }
                         .onEnded { value in
-                            pan = projection.clamp(CGSize(width: pan.width + value.translation.width, height: pan.height + value.translation.height))
+                            // Carry a little momentum so a flick does not stop dead under the finger.
+                            let fling = CGSize(width: value.predictedEndTranslation.width - value.translation.width,
+                                               height: value.predictedEndTranslation.height - value.translation.height)
+                            let settled = CGSize(width: pan.width + value.translation.width + fling.width * 0.35,
+                                                 height: pan.height + value.translation.height + fling.height * 0.35)
+                            withAnimation(.interpolatingSpring(stiffness: 180, damping: 26)) { pan = projection.clamp(settled) }
                         })
+                    .simultaneousGesture(MagnifyGesture(minimumScaleDelta: 0.01)
+                        .updating($pinch) { value, state, _ in state = value.magnification }
+                        .onChanged { value in pinchAnchor = value.startAnchor }
+                        .onEnded { value in commitPinch(value.magnification, size: proxy.size) })
                     .simultaneousGesture(SpatialTapGesture().onEnded { tap in
                         let point = projection.coordinate(tap.location)
                         guard store.mapGeometry.contains(point) else { return }
@@ -42,11 +79,16 @@ struct CampusMapView: View {
                         }
                     })
                     .accessibilityLabel("캠퍼스 지도")
-                HStack(spacing: 5) {
-                    zoomButton("−") { changeZoom(max(0.75, zoom - 0.25), size: proxy.size) }
-                    zoomButton("+") { changeZoom(min(3, zoom + 0.25), size: proxy.size) }
-                    zoomButton(String(String(describing: Double(zoom)).prefix(3)) + "x", wide: true) { zoom = 1; pan = .zero }
-                }.padding(5).background(.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 12)).padding(14)
+                HStack(spacing: 4) {
+                    zoomButton(symbol: "minus", label: "축소") { changeZoom(zoom / 1.3, size: proxy.size) }
+                    zoomButton(symbol: "plus", label: "확대") { changeZoom(zoom * 1.3, size: proxy.size) }
+                    Button { withAnimation(.easeOut(duration: 0.25)) { zoom = 1; pan = .zero } } label: {
+                        Text(String(format: "%.1fx", Double(clampZoom(zoom * pinch))))
+                            .finderFont(12, .bold).foregroundStyle(FinderTheme.green).monospacedDigit()
+                            .frame(width: 46, height: 36).background(Color(hex: 0xF1F5F1), in: Capsule())
+                    }.buttonStyle(.plain).accessibilityLabel("배율 초기화")
+                }.padding(5).background(.white.opacity(0.94), in: RoundedRectangle(cornerRadius: 14))
+                    .shadow(color: .black.opacity(0.08), radius: 4, y: 2).padding(12)
                 if store.loadingError != nil {
                     Text("지도 데이터를 불러오는 중입니다.").finderFont(14).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -56,17 +98,19 @@ struct CampusMapView: View {
                 }
         }
     }
-    private func zoomButton(_ text: String, wide: Bool = false, action: @escaping () -> Void) -> some View {
+    private func zoomButton(symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(text).finderFont(13, .bold).foregroundStyle(FinderTheme.green)
-                .frame(width: wide ? 42 : 34, height: 34)
-                .background(Color(hex: 0xF1F5F1), in: Capsule())
-                .overlay(Capsule().stroke(.white, lineWidth: 0.5))
-        }.buttonStyle(.plain)
+            Image(systemName: symbol).font(.system(size: 15, weight: .bold)).foregroundStyle(FinderTheme.green)
+                .frame(width: 36, height: 36)
+                .background(Color(hex: 0xF1F5F1), in: Circle())
+        }.buttonStyle(.plain).accessibilityLabel(label)
     }
+    /// Button zoom keeps the viewport center fixed, like a pinch centered on screen.
     private func changeZoom(_ next: CGFloat, size: CGSize) {
-        zoom = next
-        pan = AndroidCampusProjection(points: mapPoints, size: size, zoom: next, pan: pan).clamp(pan)
+        let target = clampZoom(next)
+        guard target != zoom else { return }
+        pinchAnchor = .center
+        withAnimation(.easeOut(duration: 0.22)) { commitPinch(target / zoom, size: size) }
     }
     private func drawMap(_ context: GraphicsContext, projection: AndroidCampusProjection) {
         for road in store.paths {

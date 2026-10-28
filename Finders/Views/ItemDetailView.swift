@@ -100,27 +100,23 @@ struct ItemDetailView: View {
             .navigationDestination(item: $chatRoom) { room in ChatRoomView(room: room) }
     }
     private var header: some View {
-        HStack(spacing: 8) {
-            Button { dismiss() } label: {
-                Image("img_left_arrow").resizable().scaledToFit().frame(width: 24, height: 24)
-            }.buttonStyle(.plain).accessibilityLabel("뒤로가기")
-            Text(item.type == .lost ? "분실물 상세" : "습득물 상세").finderFont(22, .bold).foregroundStyle(Color(white: 30 / 255))
-            Spacer()
-            Button { Task { await startChat() } } label: {
-                Image("img_chat").resizable().scaledToFit().frame(width: 32, height: 32)
-            }.buttonStyle(.plain).accessibilityLabel("채팅").disabled(session.isDemo || isMine || item.userId == nil || busy)
-                .padding(.trailing, 8)
+        FinderNavBar(title: item.type == .lost ? "분실물 상세" : "습득물 상세", onBack: { dismiss() }) {
+            let chatDisabled = session.isDemo || isMine || item.userId == nil || busy
+            FinderIconButton(systemName: "bubble.left.fill", label: "작성자와 채팅", size: 18,
+                             tint: chatDisabled ? Color(white: 0.75) : DetailColor.green,
+                             fill: chatDisabled ? Color(white: 0.95) : DetailColor.lightGreen) { Task { await startChat() } }
+                .disabled(chatDisabled)
             if !isMine {
                 // Android BackTitleBar overflow menu: shown only for posts by other users.
                 Menu {
                     Button("게시글 신고") { selectedReportReason = nil; moderationDialog = .report }
                     Button("사용자 차단", role: .destructive) { moderationDialog = .block }
                 } label: {
-                    Text("⋮").finderFont(28, .bold).foregroundStyle(Color(white: 51 / 255))
-                        .padding(.horizontal, 6).frame(height: 44).contentShape(Rectangle())
+                    Image(systemName: "ellipsis").font(.system(size: 20, weight: .semibold)).foregroundStyle(Color(white: 51 / 255))
+                        .frame(width: 44, height: 44).contentShape(Circle())
                 }.accessibilityLabel("더보기")
             }
-        }.padding(.horizontal, 10).frame(height: 56).background(DetailColor.field)
+        }
     }
     @ViewBuilder private func moderationCard(_ kind: ModerationDialog) -> some View {
         switch kind {
@@ -279,8 +275,7 @@ struct ItemDetailView: View {
     }
     private func commentRow(_ value: ItemComment) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Text("♡").finderFont(17, .bold).foregroundStyle(Color(white: 154 / 255)).frame(width: 38, height: 38)
-                .background(Color(white: 237 / 255), in: Circle())
+            FinderAvatar(systemName: "person.fill", diameter: 38, muted: value.authorUserId != item.userId)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 6) {
                     Text(value.authorName).finderFont(15, .bold).foregroundStyle(.black)
@@ -313,14 +308,16 @@ struct ItemDetailView: View {
     }
     private var commentInput: some View {
         HStack(spacing: 10) {
-            TextField("댓글을 입력해보세요.", text: $comment).finderFont(12)
-                .padding(.horizontal, 16).frame(height: 56)
-                .background(DetailColor.field, in: RoundedRectangle(cornerRadius: 10))
+            TextField("댓글을 입력해보세요", text: $comment, axis: .vertical).finderFont(15).lineLimit(1...4)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .background(DetailColor.field, in: RoundedRectangle(cornerRadius: 22))
             Button { Task { await addComment() } } label: {
-                Text("➤").finderFont(18, .bold).foregroundStyle(.white).frame(width: 38, height: 38)
-                    .background(comment.trimmed.isEmpty ? Color(red: 183 / 255, green: 203 / 255, blue: 185 / 255) : DetailColor.green, in: Circle())
-            }.buttonStyle(.plain).disabled(comment.trimmed.isEmpty || busy || session.isDemo).accessibilityLabel("댓글")
-        }.padding(.horizontal, 20).padding(.vertical, 10).background(.white)
+                Image(systemName: "paperplane.fill").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(comment.trimmed.isEmpty ? Color(hex: 0xC8D6CA) : DetailColor.green, in: Circle())
+            }.buttonStyle(.plain).disabled(comment.trimmed.isEmpty || busy || session.isDemo).accessibilityLabel("댓글 등록")
+        }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 10).background(.white)
+            .overlay(alignment: .top) { Rectangle().fill(Color.black.opacity(0.06)).frame(height: 0.5) }
     }
     private var confirmationCard: some View {
         VStack(alignment: showDelete ? .center : .leading, spacing: 0) {
