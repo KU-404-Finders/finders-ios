@@ -1,0 +1,546 @@
+import SwiftUI
+import Combine
+
+// Layout and copy mirror the Android login, signup, and profile screens.
+private enum AccountColors {
+    static let loginGreen = Color(red: 74 / 255, green: 103 / 255, blue: 65 / 255)
+    static let green = Color(red: 27 / 255, green: 100 / 255, blue: 37 / 255)
+    static let canvas = Color(white: 244 / 255)
+    static let line = Color(white: 217 / 255)
+    static let gray = Color(white: 145 / 255)
+    static let error = Color(red: 211 / 255, green: 47 / 255, blue: 47 / 255)
+}
+
+private func accountFont(_ size: CGFloat, _ weight: String = "Regular") -> Font {
+    .custom("Pretendard-" + weight, size: size)
+}
+
+@MainActor
+private final class AccountTransitions: ObservableObject {
+    static let shared = AccountTransitions()
+    @Published var didWithdraw = false
+}
+
+struct WelcomeView: View {
+    @EnvironmentObject private var session: AppSession
+    @StateObject private var transitions = AccountTransitions.shared
+    @State private var emailPrefix = ""
+    @State private var password = ""
+    @State private var passwordVisible = false
+    @State private var busy = false
+    @State private var error: String?
+    @State private var showsSignup = false
+    @FocusState private var focused: Field?
+    private enum Field { case email, password }
+    private var canLogin: Bool { !emailPrefix.trimmed.isEmpty && !password.trimmed.isEmpty && !busy }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 0) {
+                    Spacer().frame(height: 28)
+                    Image("img_lost_and_found_ku").resizable().scaledToFit()
+                        .frame(width: 300, height: 300).accessibilityLabel("찾을건대 로고")
+                    Spacer().frame(height: 22)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("학교 이메일").font(accountFont(12, "Bold")).foregroundStyle(Color(white: 85 / 255))
+                        HStack(spacing: 12) {
+                            Image(systemName: "envelope").font(.system(size: 20)).foregroundStyle(.gray).frame(width: 24)
+                            TextField("", text: $emailPrefix, prompt: Text("아이디").foregroundStyle(Color(white: 0.75)))
+                                .font(accountFont(14)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .keyboardType(.asciiCapable).textContentType(.username).focused($focused, equals: .email)
+                                .submitLabel(.next).onSubmit { focused = .password }
+                            Text("@konkuk.ac.kr").font(accountFont(14)).foregroundStyle(Color(white: 0.75)).fixedSize()
+                        }.padding(.horizontal, 14).frame(height: 56)
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(borderColor(.email), lineWidth: focused == .email ? 2 : 1))
+                    }
+                    Spacer().frame(height: 20)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("비밀번호").font(accountFont(12, "Bold")).foregroundStyle(Color(white: 85 / 255))
+                        HStack(spacing: 12) {
+                            Image(systemName: "lock").font(.system(size: 20)).foregroundStyle(.gray).frame(width: 24)
+                            Group {
+                                if passwordVisible {
+                                    TextField("", text: $password, prompt: Text("비밀번호를 입력하세요").foregroundStyle(Color(white: 0.75)))
+                                } else {
+                                    SecureField("", text: $password, prompt: Text("비밀번호를 입력하세요").foregroundStyle(Color(white: 0.75)))
+                                }
+                            }.font(accountFont(14)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .textContentType(.password).focused($focused, equals: .password).submitLabel(.go).onSubmit(login)
+                            Button { passwordVisible.toggle() } label: {
+                                Image(systemName: passwordVisible ? "eye.slash" : "eye")
+                                    .font(.system(size: 20)).foregroundStyle(.gray).frame(width: 30, height: 44)
+                            }.accessibilityLabel(passwordVisible ? "비밀번호 숨기기" : "비밀번호 보기")
+                        }.padding(.horizontal, 14).frame(height: 56)
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(borderColor(.password), lineWidth: focused == .password ? 2 : 1))
+                    }
+                    Spacer().frame(height: 8)
+                    if let message = error ?? session.errorMessage {
+                        Text(message).font(accountFont(12)).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
+                    } else { Spacer().frame(height: 16) }
+                    Spacer().frame(height: 24)
+                    Button(action: login) {
+                        Text(busy ? "로그인 중..." : "로그인 →").font(accountFont(16, "Bold"))
+                            .foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 52)
+                            .background(canLogin ? AccountColors.loginGreen : AccountColors.line, in: RoundedRectangle(cornerRadius: 8))
+                    }.buttonStyle(.plain).disabled(!canLogin)
+                    Spacer().frame(height: 20)
+                    HStack(spacing: 10) {
+                        Text("아직 회원이 아니신가요?").font(accountFont(12)).foregroundStyle(.gray)
+                        Button("회원가입") { showsSignup = true }
+                            .font(accountFont(12, "Bold")).foregroundStyle(AccountColors.loginGreen)
+                    }
+                }.padding(.horizontal, 24).padding(.bottom, 20).disabled(busy)
+            }.background(.white).foregroundStyle(.black).scrollDismissesKeyboard(.interactively)
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(isPresented: $showsSignup) { AndroidSignupView() }
+                .onChange(of: emailPrefix) { _, value in
+                    if value.contains("@") { emailPrefix = String(value.prefix(while: { $0 != "@" })) }
+                    error = nil; session.errorMessage = nil
+                }
+                .onChange(of: password) { _, _ in error = nil; session.errorMessage = nil }
+                .fullScreenCover(isPresented: $transitions.didWithdraw) {
+                    AccountDialog(title: "탈퇴가 완료되었습니다.", message: "확인을 누르면 로그인 화면으로 이동합니다.",
+                                  actionTitle: "확인", actionColor: AccountColors.green, onCancel: nil) {
+                        transitions.didWithdraw = false
+                    }.presentationBackground(.clear)
+                }
+        }
+    }
+
+    private func borderColor(_ field: Field) -> Color {
+        if error != nil || session.errorMessage != nil { return .red }
+        return focused == field ? AccountColors.loginGreen : AccountColors.line
+    }
+
+    private func login() {
+        guard canLogin else { return }
+        focused = nil; busy = true; error = nil
+        let email = emailPrefix.trimmed + "@konkuk.ac.kr"
+        let submittedPassword = password
+        Task { @MainActor in
+            defer { busy = false }
+            do { try await session.login(email: email, password: submittedPassword) }
+            catch is CancellationError {} catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+private struct AndroidSignupView: View {
+    @EnvironmentObject private var session: AppSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var step = 0
+    @State private var name = ""
+    @State private var password = ""
+    @State private var passwordVisible = false
+    @State private var emailPrefix = ""
+    @State private var code = ""
+    @State private var busy = false
+    @State private var error: String?
+    @FocusState private var fieldFocused: Bool
+
+    private var email: String { emailPrefix.trimmed + "@konkuk.ac.kr" }
+    private var validName: Bool { name.range(of: "^[가-힣]{2,5}$", options: .regularExpression) != nil }
+    private var validPassword: Bool { password.count >= 6 && password.contains(where: \.isLetter) && password.contains(where: \.isNumber) }
+    private var inputError: String? {
+        if step == 0 && !name.isEmpty && !validName { return "이름은 한글 2~5자여야 합니다." }
+        if step == 1 && !password.isEmpty && !validPassword { return "비밀번호는 6자 이상이며, 영문과 숫자를 모두 포함해야 합니다." }
+        return error
+    }
+    private var enabled: Bool {
+        guard !busy else { return false }
+        switch step {
+        case 0: return validName
+        case 1: return validPassword
+        case 2: return !emailPrefix.trimmed.isEmpty
+        case 3: return code.count == 6 && code.allSatisfy(\.isNumber)
+        default: return true
+        }
+    }
+    private var title: String {
+        switch step {
+        case 0: return "이름을 알려주세요"
+        case 1: return "사용할 비밀번호를\n입력해주세요"
+        case 2: return "학교 이메일을\n입력해주세요"
+        default: return "메일로 보내드린\n인증번호를 입력해주세요"
+        }
+    }
+    private var buttonTitle: String {
+        switch step {
+        case 0, 1: return "다음"
+        case 2: return busy ? "발송 중..." : "인증 메일 받기"
+        case 3: return busy ? "처리 중..." : "인증하기"
+        default: return "로그인하기"
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if step < 4 {
+                AccountBackBar { if step == 0 { dismiss() } else { step -= 1; error = nil; fieldFocused = false } }.disabled(busy)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(title).font(accountFont(24, "Bold")).lineSpacing(6).padding(.top, 60)
+                        if step == 0 {
+                            Text("서비스 내 닉네임으로 실명이 사용돼요.").font(accountFont(14, "Medium"))
+                                .foregroundStyle(AccountColors.gray).padding(.top, 15)
+                        } else if step == 2 {
+                            Text("건국인 인증을 위해 필요해요.").font(accountFont(14, "Medium"))
+                                .foregroundStyle(AccountColors.gray).padding(.top, 15)
+                        } else if step == 3 {
+                            Text("\(email) 로 보냈어요.").font(accountFont(14, "Medium"))
+                                .foregroundStyle(AccountColors.gray).padding(.top, 15)
+                        }
+                        signupInput.padding(.top, 50)
+                        if let inputError {
+                            Text(inputError).font(accountFont(12, "SemiBold")).foregroundStyle(AccountColors.error).padding(.top, 8)
+                        }
+                    }.padding(.horizontal, 20).frame(maxWidth: .infinity, alignment: .leading).disabled(busy)
+                }.scrollDismissesKeyboard(.interactively)
+                accountBottomButton(buttonTitle, enabled: enabled, action: advance)
+                    .padding(.horizontal, 20).padding(.vertical, 20)
+            } else {
+                Spacer().frame(height: 200)
+                Image("img_complete_signup_mark").resizable().scaledToFit().frame(width: 130, height: 130)
+                    .accessibilityLabel("회원가입완료")
+                Spacer().frame(height: 35)
+                Text("가입이 성공적으로\n완료되었습니다").font(accountFont(24, "SemiBold")).multilineTextAlignment(.center)
+                Spacer(minLength: 24)
+                accountBottomButton("로그인하기", enabled: true) { dismiss() }.padding(.horizontal, 20)
+                Spacer().frame(height: 54)
+            }
+        }.background(.white).foregroundStyle(.black).toolbar(.hidden, for: .navigationBar)
+            .navigationBarBackButtonHidden().interactiveDismissDisabled(busy)
+    }
+
+    @ViewBuilder private var signupInput: some View {
+        if step == 2 {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(spacing: 0) {
+                    TextField("", text: $emailPrefix, prompt: Text("아이디").foregroundStyle(AccountColors.line).font(accountFont(16, "SemiBold")))
+                        .font(accountFont(18, "Bold")).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .keyboardType(.asciiCapable).textContentType(.emailAddress).focused($fieldFocused)
+                        .padding(.horizontal, 16).frame(height: 56)
+                    inputUnderline
+                }
+                Text("@konkuk.ac.kr").font(accountFont(12, "Medium")).foregroundStyle(Color(white: 85 / 255)).fixedSize()
+            }.onChange(of: emailPrefix) { _, value in
+                emailPrefix = String(value.trimmed.prefix(while: { $0 != "@" })); error = nil
+            }
+        } else {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Group {
+                        if step == 0 {
+                            TextField("", text: $name, prompt: Text("예 ) 김건국").foregroundStyle(AccountColors.line))
+                                .textContentType(.name)
+                        } else if step == 1 {
+                            Group {
+                                if passwordVisible {
+                                    TextField("", text: $password, prompt: Text("비밀번호").foregroundStyle(AccountColors.line))
+                                } else {
+                                    SecureField("", text: $password, prompt: Text("비밀번호").foregroundStyle(AccountColors.line))
+                                }
+                            }.textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.newPassword)
+                        } else {
+                            TextField("", text: $code, prompt: Text("6자리 숫자").foregroundStyle(AccountColors.line))
+                                .keyboardType(.numberPad).textContentType(.oneTimeCode).tracking(8)
+                                .onChange(of: code) { _, value in code = String(value.filter(\.isNumber).prefix(6)); error = nil }
+                        }
+                    }.font(accountFont(24, step == 3 ? "Bold" : "SemiBold")).focused($fieldFocused)
+                    if step == 1 {
+                        Button { passwordVisible.toggle() } label: {
+                            Image(systemName: passwordVisible ? "eye.slash" : "eye").font(.system(size: 22)).foregroundStyle(AccountColors.gray)
+                                .frame(width: 40, height: 44)
+                        }.accessibilityLabel(passwordVisible ? "비밀번호 숨기기" : "비밀번호 보기")
+                    }
+                }.padding(.horizontal, 16).frame(height: 56)
+                inputUnderline
+            }
+        }
+    }
+
+    private var inputUnderline: some View {
+        Rectangle().fill(inputError != nil ? AccountColors.error : fieldFocused ? AccountColors.loginGreen : AccountColors.line)
+            .frame(height: fieldFocused ? 2 : 1)
+    }
+
+    private func advance() {
+        guard enabled else { return }
+        fieldFocused = false; error = nil
+        if step < 2 { step += 1; return }
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                if step == 2 { try await session.client.sendVerification(email: email); step = 3 }
+                else { try await session.client.signup(email: email, authCode: code, password: password, name: name); step = 4 }
+            } catch is CancellationError {} catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+struct ProfileView: View {
+    var onHome: () -> Void = {}
+    var onSearch: () -> Void = {}
+    @EnvironmentObject private var session: AppSession
+    @AppStorage("showMatchScores") private var showMatchScores = false
+    @State private var dialog: ProfileDialog?
+    @State private var busy = false
+    @State private var loading = false
+    @State private var error: String?
+    private enum ProfileDialog: String, Identifiable { case logout, withdraw; var id: String { rawValue } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button(action: onHome) {
+                    Image(systemName: "house").font(.system(size: 25)).frame(width: 44, height: 44)
+                }.accessibilityLabel("홈으로 이동")
+                Text("마이페이지").font(accountFont(18, "Bold")).frame(maxWidth: .infinity)
+                Button(action: onSearch) { Text("⌕").font(accountFont(36)).frame(width: 44, height: 44) }
+            }.foregroundStyle(.white).padding(.horizontal, 18).frame(height: 56).background(AccountColors.green)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    profileCard
+                    VStack(alignment: .leading, spacing: 28) {
+                        Text("내가 작성한 게시물").font(accountFont(24, "Bold"))
+                        HStack(spacing: 12) {
+                            NavigationLink { MyPostsView(type: .lost) } label: {
+                                writtenPostCard(title: "물건 찾기", count: session.user?.lostItemCount, type: .lost)
+                            }.buttonStyle(.plain)
+                            NavigationLink { MyPostsView(type: .found) } label: {
+                                writtenPostCard(title: "습득 신고", count: session.user?.foundItemCount, type: .found)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("설정").font(accountFont(16, "Bold")).padding(.horizontal, 16)
+                        Toggle(isOn: $showMatchScores) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("유사도 표시 모드").font(accountFont(15, "Medium"))
+                                Text("추천 글에 위치·텍스트·이미지·종합 점수를 표시합니다. 점수가 없는 항목은 —로 표시합니다.")
+                                    .font(accountFont(12)).foregroundStyle(Color(white: 102 / 255)).lineSpacing(3)
+                            }
+                        }.tint(AccountColors.green).padding(.horizontal, 16).padding(.vertical, 8)
+                    }.padding(.vertical, 16).background(.white, in: RoundedRectangle(cornerRadius: 10))
+                        .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+                    // Android MainNavGraph passes showAdminMenu = true for every user and opens the
+                    // sample-data admin screens; there is no server role or report API behind them.
+                    NavigationLink { AdminDashboardView() } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("관리자 페이지").font(accountFont(16, "Bold")).foregroundStyle(Color(white: 34 / 255))
+                                Text("신고, 사용자 및 게시글을 관리합니다.").font(accountFont(12)).foregroundStyle(Color(white: 136 / 255))
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            Text("›").font(accountFont(28, "Bold")).foregroundStyle(AccountColors.green)
+                        }.padding(18).background(.white, in: RoundedRectangle(cornerRadius: 10))
+                            .shadow(color: .black.opacity(0.06), radius: 1, y: 1).contentShape(RoundedRectangle(cornerRadius: 10))
+                    }.buttonStyle(.plain)
+                    if let error { Text(error).font(accountFont(13)).foregroundStyle(Color(red: 179 / 255, green: 38 / 255, blue: 30 / 255)) }
+                    VStack(spacing: 0) {
+                        Spacer().frame(height: 58)
+                        Button("탈퇴하기") { dialog = .withdraw }.font(accountFont(15, "Bold")).foregroundStyle(Color(white: 136 / 255))
+                            .frame(maxWidth: .infinity)
+                    }
+                }.padding(.horizontal, 20).padding(.vertical, 18).disabled(busy)
+            }.refreshable { await refresh() }
+        }.background(AccountColors.canvas).foregroundStyle(.black).toolbar(.hidden, for: .navigationBar)
+            .task { await refresh() }
+            .fullScreenCover(item: $dialog) { kind in
+                AccountDialog(
+                    title: kind == .logout ? "로그아웃 하시겠습니까?" : "정말 탈퇴하시겠습니까?",
+                    message: kind == .logout ? "다시 이용하려면 로그인이 필요합니다." : "등록하신 모든 게시물과\n정보가 영구적으로 삭제됩니다.",
+                    actionTitle: kind == .logout ? "로그아웃" : "탈퇴하기",
+                    actionColor: kind == .logout ? AccountColors.green : Color(red: 195 / 255, green: 85 / 255, blue: 85 / 255),
+                    onCancel: { dialog = nil }
+                ) {
+                    dialog = nil
+                    if kind == .logout { logout() } else { withdraw() }
+                }.presentationBackground(.clear)
+            }
+    }
+
+    private var profileCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(String((session.user?.name ?? "").prefix(1))).font(accountFont(32, "Bold"))
+                .frame(width: 70, height: 70).background(Color(red: 207 / 255, green: 246 / 255, blue: 214 / 255), in: Circle())
+            Spacer().frame(height: 16)
+            Text(session.user?.name ?? "").font(accountFont(21, "Bold"))
+            Spacer().frame(height: 7)
+            Text(session.user?.email ?? "").font(accountFont(12)).foregroundStyle(.gray)
+            Spacer().frame(height: 26)
+            Button { dialog = .logout } label: {
+                Text("로그아웃").font(accountFont(14, "Bold")).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 48)
+                    .background(AccountColors.green, in: RoundedRectangle(cornerRadius: 8))
+            }.buttonStyle(.plain)
+        }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.white, in: RoundedRectangle(cornerRadius: 10)).shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+    }
+
+    private func writtenPostCard(title: String, count: Int?, type: ItemType) -> some View {
+        let tint = type == .lost ? Color(red: 179 / 255, green: 38 / 255, blue: 30 / 255) : Color(red: 53 / 255, green: 95 / 255, blue: 46 / 255)
+        let countText = loading && count == nil ? "..." : "\(count ?? 0)"
+        return VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                Circle().stroke(tint, lineWidth: 2)
+                if type == .lost { Text("i").font(accountFont(20, "Bold")) }
+                else { Image(systemName: "checkmark").font(.system(size: 20, weight: .medium)) }
+            }.foregroundStyle(tint).frame(width: 34, height: 34)
+            Spacer(minLength: 12)
+            Text(title).font(accountFont(14, "SemiBold")).foregroundStyle(Color(white: 140 / 255)).lineLimit(1)
+            HStack(alignment: .lastTextBaseline, spacing: 4) {
+                Text(countText).font(accountFont(countText.count <= 2 ? 30 : countText.count <= 4 ? 27 : 24, "Bold"))
+                Text("건").font(accountFont(16, "Medium"))
+            }.padding(.top, 6)
+        }.padding(.horizontal, 12).padding(.vertical, 14).frame(maxWidth: .infinity, minHeight: 136, alignment: .leading)
+            .background(.white, in: RoundedRectangle(cornerRadius: 24))
+            .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color(white: 224 / 255), lineWidth: 1.5))
+    }
+
+    @MainActor private func refresh() async {
+        loading = true
+        defer { loading = false }
+        do { try await session.refreshProfile(); error = nil }
+        catch is CancellationError {} catch { self.error = error.localizedDescription }
+    }
+    private func logout() {
+        busy = true
+        Task { @MainActor in await session.logout(); busy = false }
+    }
+    private func withdraw() {
+        busy = true; error = nil
+        Task { @MainActor in
+            defer { busy = false }
+            do { try await session.withdraw(); AccountTransitions.shared.didWithdraw = true }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+private struct MyPostsView: View {
+    let type: ItemType
+    @EnvironmentObject private var session: AppSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var items: [FinderItem] = []
+    @State private var loading = true
+    @State private var error: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            AccountBackBar(title: type == .lost ? "나의 분실물 등록 내역" : "나의 습득물 등록 내역") { dismiss() }
+            if loading {
+                accountStateText("불러오는 중입니다.", color: Color(white: 119 / 255))
+            } else if let error {
+                accountStateText(error, color: Color(red: 179 / 255, green: 38 / 255, blue: 30 / 255))
+            } else if items.isEmpty {
+                accountStateText(type == .lost ? "등록한 분실물이 없습니다." : "등록한 습득물이 없습니다.", color: Color(white: 119 / 255))
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 12) {
+                        ForEach(items, id: \.stableID) { item in
+                            NavigationLink { ItemDetailView(initialItem: item) } label: { postCard(item) }.buttonStyle(.plain)
+                        }
+                    }.padding(20)
+                }.refreshable { await load() }
+            }
+        }.background(AccountColors.canvas).foregroundStyle(.black).toolbar(.hidden, for: .navigationBar)
+            .navigationBarBackButtonHidden().task { await load() }
+    }
+
+    private func postCard(_ item: FinderItem) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Color(white: 237 / 255)
+                Text("IMG").font(accountFont(11, "Bold")).foregroundStyle(Color(white: 119 / 255))
+                if let url = session.client.imageURL(item.imageUrl) {
+                    AsyncImage(url: url) { phase in
+                        if let image = phase.image { image.resizable().scaledToFill() }
+                    }
+                }
+            }.frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    Text(item.kind).font(accountFont(11, "Bold")).foregroundStyle(AccountColors.green)
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                        .background(Color(red: 228 / 255, green: 246 / 255, blue: 229 / 255), in: RoundedRectangle(cornerRadius: 5))
+                    Text(item.isReturned ? "반환 완료" : "찾는 중").font(accountFont(12)).foregroundStyle(Color(white: 119 / 255))
+                    Spacer(minLength: 0)
+                    Text(String(item.createdAt.prefix(10))).font(accountFont(12)).foregroundStyle(Color(white: 119 / 255))
+                }
+                Text(item.title).font(accountFont(15, "Bold")).padding(.top, 10)
+                if type == .found, let location = item.locationType {
+                    Text(([location.rawValue] + (item.associatedBuildingNames.isEmpty ? [] : [item.associatedBuildingNames.joined(separator: ", ")])).joined(separator: " · "))
+                        .font(accountFont(12)).foregroundStyle(Color(white: 119 / 255)).padding(.top, 8)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(14).background(.white, in: RoundedRectangle(cornerRadius: 16)).shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+    }
+
+    @MainActor private func load() async {
+        loading = true; error = nil
+        defer { loading = false }
+        do { let result = try await session.client.myItems(type: type); try Task.checkCancellation(); items = result }
+        catch is CancellationError {} catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct AccountBackBar: View {
+    var title = ""
+    let action: () -> Void
+    var body: some View {
+        HStack(spacing: 14) {
+            Button(action: action) {
+                Image("img_left_arrow").resizable().scaledToFit().frame(width: 20, height: 20)
+                    .frame(width: 24, height: 44)
+            }.accessibilityLabel("back")
+            if !title.isEmpty { Text(title).font(accountFont(20, "Medium")) }
+            Spacer(minLength: 0)
+        }.padding(.leading, 18).frame(height: 56).background(.white)
+    }
+}
+
+private struct AccountDialog: View {
+    let title: String
+    let message: String
+    let actionTitle: String
+    let actionColor: Color
+    let onCancel: (() -> Void)?
+    let action: () -> Void
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.4).ignoresSafeArea().onTapGesture { onCancel?() }
+            VStack(spacing: 0) {
+                Text(title).font(accountFont(20, "Bold")).foregroundStyle(Color(white: 34 / 255)).multilineTextAlignment(.center)
+                Text(message).font(accountFont(15, "Medium")).foregroundStyle(Color(white: 154 / 255))
+                    .lineSpacing(6).multilineTextAlignment(.center).padding(.top, 14)
+                HStack(spacing: 12) {
+                    if let onCancel {
+                        Button(action: onCancel) {
+                            Text("취소").font(accountFont(16, "Bold")).foregroundStyle(Color(white: 85 / 255))
+                                .frame(maxWidth: .infinity).frame(height: 52)
+                                .background(Color(white: 241 / 255), in: RoundedRectangle(cornerRadius: 12))
+                        }.buttonStyle(.plain)
+                    }
+                    Button(action: action) {
+                        Text(actionTitle).font(accountFont(16, "Bold")).foregroundStyle(.white)
+                            .frame(maxWidth: .infinity).frame(height: 52)
+                            .background(actionColor, in: RoundedRectangle(cornerRadius: 12))
+                    }.buttonStyle(.plain)
+                }.padding(.top, 26)
+            }.padding(.horizontal, 24).padding(.vertical, 26)
+                .background(.white, in: RoundedRectangle(cornerRadius: 22)).padding(.horizontal, 24).frame(maxWidth: 440)
+        }.interactiveDismissDisabled()
+    }
+}
+
+private func accountBottomButton(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Text(title).font(accountFont(16, "Bold")).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 56)
+            .background(enabled ? AccountColors.loginGreen : AccountColors.line, in: RoundedRectangle(cornerRadius: 8))
+    }.buttonStyle(.plain).disabled(!enabled)
+}
+
+private func accountStateText(_ value: String, color: Color) -> some View {
+    Text(value).font(accountFont(14)).foregroundStyle(color).frame(maxWidth: .infinity, maxHeight: .infinity)
+}

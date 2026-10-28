@@ -1,0 +1,120 @@
+# iOS 배포 안내 (실기기 → TestFlight → App Store)
+
+iOS 개발 경험이 없는 사람을 기준으로 썼습니다. 순서대로 따라가면 됩니다. 2026-10-28 기준 Xcode 27.0으로 확인했습니다.
+
+## 0. 현재 프로젝트가 이미 갖춘 것
+
+| 항목 | 상태 |
+| --- | --- |
+| 서버 주소 | Debug 빌드는 `http://localhost:18081`(로컬 Docker), Release 빌드는 `https://finders.hyungyu.dev`(Android와 동일 운영 서버). `Finders/Services/APIClient.swift`의 `#if DEBUG` 분기 |
+| Info.plist | Debug용 `Finders/Info.plist`(localhost HTTP 예외 포함), Release용 `Finders/Info-Release.plist`(예외 없음, 암호화 면제 선언 포함) |
+| 프라이버시 매니페스트 | `Finders/Resources/PrivacyInfo.xcprivacy`. UserDefaults 사용 사유(CA92.1)와 수집 데이터(이메일·이름·사진·게시글) 선언 |
+| 앱 아이콘·런치 화면 | `Assets.xcassets`에 1024px 아이콘과 런치 배경색 |
+| 버전 | `MARKETING_VERSION = 1.0`, `CURRENT_PROJECT_VERSION = 1` (`Scripts/generate_project.py`) |
+| 번들 ID | `kr.ac.konkuk.finders.ios` (아래 1단계에서 본인 소유 ID로 바꿔야 함) |
+| 기기 | iPhone + iPad(`TARGETED_DEVICE_FAMILY = "1,2"`), iOS 17.0 이상 |
+
+프로젝트 파일(`Finders.xcodeproj`)은 `python3 Scripts/generate_project.py`가 매번 다시 만듭니다. Xcode 안에서 바꾼 설정은 다음 생성 때 사라지므로, **번들 ID·버전·팀 같은 값은 반드시 `Scripts/generate_project.py`에서 바꿉니다.**
+
+## 1. 준비물
+
+1. **Apple ID**. 실기기 테스트만 하려면 무료 Apple ID로 충분합니다(앱이 7일마다 만료되고 TestFlight 불가).
+2. **Apple Developer Program**(연 $99, developer.apple.com/programs). TestFlight 배포와 App Store 출시에 필수입니다. 가입 승인까지 보통 1~2일 걸립니다.
+3. **Xcode**가 설치된 Mac(이 컴퓨터에 27.0이 있습니다). 터미널에서 `xcodebuild`를 쓰려면 한 번만 실행합니다.
+
+```bash
+sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+```
+
+4. **번들 ID 결정**. 전 세계에서 유일해야 하고 한 번 올리면 바꿀 수 없습니다. 예: `dev.hyungyu.finders`. `Scripts/generate_project.py`의 `PRODUCT_BUNDLE_IDENTIFIER`와 `Scripts/run-simulator.sh` 맨 끝의 `simctl launch` 번들 ID 두 곳을 같은 값으로 바꾸고 프로젝트를 다시 생성합니다.
+
+```bash
+cd finders-ios
+python3 Scripts/generate_project.py
+```
+
+## 2. Xcode에서 서명 설정
+
+1. Xcode → Settings → Accounts → `+` → Apple ID 로그인.
+2. `Finders.xcodeproj`를 열고 왼쪽 파일 목록 맨 위 **Finders**(파란 아이콘) 클릭 → 가운데 **TARGETS → Finders** → **Signing & Capabilities** 탭.
+3. **Automatically manage signing** 체크, **Team**에서 본인(또는 팀) 선택. 빨간 오류가 사라지면 됩니다.
+4. 팀을 고정하려면 `Scripts/generate_project.py`의 `CODE_SIGN_STYLE = Automatic;` 옆에 `DEVELOPMENT_TEAM = 팀ID;`를 추가합니다. 팀 ID는 developer.apple.com → Membership에서 확인합니다. 이렇게 해 두면 프로젝트를 다시 생성해도 설정이 유지됩니다.
+
+## 3. 실제 iPhone에서 실행
+
+1. iPhone에서 **설정 → 개인정보 보호 및 보안 → 개발자 모드** 켜기(재부팅 필요). iOS 16 이상은 이 메뉴가 Xcode에 한 번 연결된 뒤에야 나타납니다.
+2. USB로 Mac에 연결하고 iPhone에서 "이 컴퓨터를 신뢰" 허용.
+3. Xcode 상단 기기 선택에서 본인 iPhone 선택 → `⌘R`.
+4. 처음 한 번 iPhone에서 **설정 → 일반 → VPN 및 기기 관리 → 개발자 앱 → 신뢰**.
+5. 기본 Scheme은 Debug라 로컬 서버(`localhost:18081`)를 바라봅니다. 실기기는 Mac의 localhost에 접근할 수 없으므로 **운영 서버로 테스트하려면 Release 구성으로 실행**합니다: Xcode 메뉴 Product → Scheme → Edit Scheme → Run → Build Configuration → **Release**. 운영 서버(`finders.hyungyu.dev`)에는 로컬 데모 계정이 없으니 실제 건국대 이메일로 가입하거나 운영 계정으로 로그인해야 합니다.
+
+## 4. 소스 저장소 올리기
+
+`finders-ios`는 이미 로컬 Git 저장소이고 첫 커밋이 되어 있습니다. GitHub에 올리려면(팀 조직에 만들 경우):
+
+```bash
+gh repo create KU-404-Finders/finders-ios --private --source=. --push
+```
+
+`.gitignore`가 `.build/`, `Backend/.runtime/`(서버 JAR 96MB·DB 백업), Xcode 사용자 파일을 제외합니다. 서버 JAR, 모델, 비밀값은 올리지 않습니다.
+
+## 5. App Store Connect에 앱 등록
+
+1. appstoreconnect.apple.com → **나의 앱** → `+` → **신규 앱**.
+2. 플랫폼 iOS, 이름 **찾을건대**(App Store에서 유일해야 함. 겹치면 "찾을건대 - 건국대 분실물" 같이), 기본 언어 한국어, 번들 ID는 1단계에서 정한 값(먼저 developer.apple.com → Identifiers에 등록해야 목록에 나옵니다), SKU는 임의 문자열(예: `finders-ios-1`).
+3. **앱 정보 → 개인정보 보호 정책 URL**이 필수입니다. 아직 없다면 `experiments/finders-landing` 랜딩 페이지에 정책 페이지를 하나 추가해 그 주소를 넣습니다.
+
+## 6. TestFlight로 팀원에게 배포
+
+1. Xcode 상단 기기 선택을 **Any iOS Device (arm64)** 로 바꿉니다.
+2. 메뉴 **Product → Archive**. 빌드가 끝나면 Organizer 창이 열립니다. (Archive는 자동으로 Release 구성을 씁니다. 운영 서버 주소가 들어갑니다.)
+3. **Distribute App → App Store Connect → Upload** → 기본값으로 Next → Upload.
+4. 10~30분 뒤 App Store Connect → 해당 앱 → **TestFlight** 탭에 빌드가 나타납니다. "규정 준수 누락" 경고는 `ITSAppUsesNonExemptEncryption = false`가 들어 있어 뜨지 않습니다.
+5. **내부 테스팅**: 그룹을 만들고 App Store Connect 사용자(팀원 최대 100명)를 추가하면 심사 없이 바로 설치 링크가 갑니다. 팀원은 iPhone에 **TestFlight** 앱을 설치하고 초대 메일의 링크를 엽니다.
+6. **외부 테스팅**(최대 1만 명, 이메일만 있으면 됨)은 첫 빌드에 한해 간단한 베타 심사(보통 하루 이내)를 거칩니다.
+
+다시 올릴 때마다 `Scripts/generate_project.py`의 `CURRENT_PROJECT_VERSION`을 1씩 올려야 합니다(같은 번호는 업로드가 거부됨). 사용자에게 보이는 버전을 바꾸려면 `MARKETING_VERSION`을 올립니다.
+
+터미널로 같은 작업을 하려면:
+
+```bash
+python3 Scripts/generate_project.py && xcodebuild -project Finders.xcodeproj -scheme Finders -configuration Release -destination 'generic/platform=iOS' -archivePath .build/Finders.xcarchive archive
+```
+
+```bash
+xcodebuild -exportArchive -archivePath .build/Finders.xcarchive -exportOptionsPlist Scripts/ExportOptions.plist -exportPath .build/export -allowProvisioningUpdates
+```
+
+`Scripts/ExportOptions.plist`는 `method = app-store-connect`, `teamID = 팀ID`, `uploadSymbols = true` 세 키만 있으면 됩니다. 처음에는 Xcode GUI로 하는 쪽이 오류 메시지를 보기 쉽습니다.
+
+## 7. App Store 심사 제출
+
+App Store Connect → 앱 → **App Store** 탭 → 버전 1.0에서 아래를 채우고 **심사 제출**합니다.
+
+- **스크린샷**: 6.9형 iPhone(iPhone 18 Pro Max 시뮬레이터로 찍으면 됨) 최소 1장. iPad를 지원하도록 설정되어 있으므로 13형 iPad 스크린샷도 필요합니다. iPad를 뺄 거면 `generate_project.py`의 `TARGETED_DEVICE_FAMILY`를 `"1"`로 바꿉니다.
+- **설명, 키워드, 지원 URL, 개인정보 보호 정책 URL, 연령 등급**(설문에 답하면 자동 계산, 보통 4+).
+- **앱 개인정보 보호**: 수집 데이터 설문. `PrivacyInfo.xcprivacy`와 같게 이메일·이름·사진·사용자 콘텐츠를 "앱 기능" 목적, 사용자 연결됨으로 답합니다.
+- **심사 정보 → 로그인 정보**: 운영 서버에서 실제로 로그인되는 **테스트 계정의 이메일/비밀번호**를 반드시 넣습니다. 가입에 건국대 이메일 인증이 필요하므로 심사관은 직접 가입할 수 없습니다. 운영 DB에 심사용 계정을 미리 만들어 두세요.
+- **빌드**: TestFlight에 올린 빌드를 선택.
+
+심사는 보통 1~3일 걸립니다. 거절되면 Resolution Center에 사유가 오고, 수정 후 같은 버전으로 다시 제출할 수 있습니다.
+
+## 8. 심사에서 걸릴 가능성이 높은 항목 (제출 전에 결정 필요)
+
+이 앱은 사용자가 글·사진·채팅을 올리는 **사용자 생성 콘텐츠(UGC) 앱**이라 Apple 가이드라인 1.2가 적용됩니다.
+
+1. **신고·차단이 실제로 동작해야 합니다.** 지금 iOS와 Android의 신고·차단은 Android 원본과 같이 화면만 있고 서버 API가 없습니다(완료 안내만 표시). 심사관이 눌러 보고 아무 일도 일어나지 않으면 거절 사유가 됩니다. 제출 전에 서버에 신고 접수·사용자 차단 API를 만들고 두 앱에 연결하는 것을 권합니다.
+2. **모든 사용자에게 보이는 "관리자 페이지"**는 Android와 같은 샘플 데이터 화면입니다. 심사관에게 미완성 기능으로 보일 수 있으니, 제출용 빌드에서는 숨기거나 실제 관리자 권한이 있는 계정에만 보이도록 바꾸는 것이 안전합니다. 현재는 Android와 동일하게 보이도록 유지했습니다.
+3. **회원 탈퇴(가이드라인 5.1.1(v))는 화면이 있지만, 서버 버그로 글이나 댓글을 쓴 사용자는 탈퇴가 실패합니다**(`UserWithdrawalService`가 FK 제약을 처리하지 않음). 심사관이 테스트 계정으로 글을 쓴 뒤 탈퇴를 시도하면 실패합니다. 서버 수정이 먼저 필요합니다.
+4. **이용약관·개인정보 처리방침 링크**가 앱 안에도 있어야 합니다(현재 없음). 마이페이지에 링크 두 개를 추가하면 됩니다.
+5. **로그인 없이 볼 수 있는 화면이 없습니다.** 로그인 강제 자체는 허용되지만, 심사관이 쓸 테스트 계정이 반드시 있어야 합니다.
+
+## 9. 운영 서버 쪽에서 확인할 것
+
+- 이번에 병합된 서버 PR #49(게시물별 채팅)는 **기존 DB에 `deploy/sql/20261024-post-chat.sql`을 먼저 적용한 뒤 새 서버를 올려야** 합니다. 운영 서버(`finders.hyungyu.dev`)에 이 SQL이 적용되었는지 확인하세요. 적용 전이면 채팅방 생성이 실패합니다.
+- Release 빌드는 HTTPS만 사용하므로 운영 서버 인증서가 유효해야 합니다(2026-10-28 확인: 정상).
+- 채팅 WebSocket은 `wss://finders.hyungyu.dev/ws/chat`입니다. 서버의 `CHAT_ALLOWED_ORIGINS`는 Origin 헤더가 없는 네이티브 앱을 허용하므로 추가 설정은 없습니다.
+
+## 10. 이 프로젝트에 없는 것
+
+푸시 알림(APNs), Sign in with Apple, 위젯, 앱 내 결제는 없습니다. Android PR #6이 추가한 Firebase 설정은 FCM 준비용이라 iOS에는 아직 대응하지 않았습니다. 푸시를 넣게 되면 Xcode의 Push Notifications capability, APNs 키, 서버 발송 로직이 모두 새로 필요합니다.

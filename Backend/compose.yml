@@ -1,0 +1,105 @@
+name: finders-ios
+
+# This stack only owns finders-ios_* containers, networks and volumes.
+services:
+  db:
+    image: pgvector/pgvector:0.8.2-pg17-bookworm
+    pull_policy: never
+    environment:
+      POSTGRES_DB: finders_ios
+      POSTGRES_USER: finders_ios
+      POSTGRES_PASSWORD: ios_local_only
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U finders_ios -d finders_ios']
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    networks: [internal]
+
+  redis:
+    image: redis:alpine
+    pull_policy: never
+    command: [redis-server, --appendonly, 'yes']
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    networks: [internal]
+
+  ai:
+    # Already-cached image contains the GLiNER2 and DINOv2 model weights.
+    # Override FINDERS_IOS_AI_IMAGE only with a compatible bundled image.
+    image: ${FINDERS_IOS_AI_IMAGE:-finders-ai-service:ghcr-check-20261008}
+    platform: ${FINDERS_IOS_AI_PLATFORM:-linux/amd64}
+    pull_policy: never
+    environment:
+      MODEL_DEVICE: cpu
+      MODEL_CPU_THREADS: '2'
+      MODEL_LOCAL_FILES_ONLY: 'true'
+      HF_HUB_OFFLINE: '1'
+      TRANSFORMERS_OFFLINE: '1'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready',timeout=5)"]
+      interval: 10s
+      timeout: 8s
+      start_period: 180s
+      retries: 20
+    networks: [internal]
+
+  server:
+    image: eclipse-temurin:21-jdk-alpine
+    pull_policy: never
+    working_dir: /app
+    command: [java, '-Xmx768m', '-Duser.timezone=Asia/Seoul', '-jar', /app/server.jar]
+    environment:
+      SPRING_PROFILES_ACTIVE: features
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/finders_ios
+      SPRING_DATASOURCE_USERNAME: finders_ios
+      SPRING_DATASOURCE_PASSWORD: ios_local_only
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_JPA_PROPERTIES_HIBERNATE_SHOW_SQL: 'false'
+      LOGGING_LEVEL_ORG_HIBERNATE_SQL: WARN
+      LOGGING_LEVEL_ORG_SPRINGFRAMEWORK_SECURITY: WARN
+      LOGGING_LEVEL_ROOT: INFO
+      JWT_SECRET: finders_ios_local_development_secret_only_20261008
+      MAIL_USERNAME: ios-local-no-email
+      MAIL_PASSWORD: ios-local-no-email
+      MANAGEMENT_HEALTH_MAIL_ENABLED: 'false'
+      STORAGE_LOCAL_BASE_PATH: /app/uploads
+      STORAGE_LOCAL_PUBLIC_BASE_URL: ${FINDERS_IOS_PUBLIC_URL:-http://localhost:18081}/uploads
+      FINDERS_AI_BASE_URL: http://ai:8000
+      FINDERS_AI_ENABLED: 'true'
+      FINDERS_FEATURES_RETRY_DELAY_SECONDS: '5'
+      CHAT_ALLOWED_ORIGINS: http://localhost:18081,http://127.0.0.1:18081
+    volumes:
+      - ./.runtime/server.jar:/app/server.jar:ro
+      - uploads:/app/uploads
+    ports:
+      - '${FINDERS_IOS_BIND_ADDRESS:-127.0.0.1}:${FINDERS_IOS_PORT:-18081}:8080'
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8080/actuator/health || exit 1']
+      interval: 5s
+      timeout: 5s
+      start_period: 60s
+      retries: 30
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      ai: {condition: service_healthy}
+    networks: [internal, access]
+
+volumes:
+  postgres-data:
+  redis-data:
+  uploads:
+
+networks:
+  internal:
+    internal: true
+  access: {}

@@ -1,0 +1,396 @@
+import Foundation
+import Combine
+
+enum APIError: LocalizedError {
+    case invalidURL, loginRequired, invalidResponse
+    case validation(String), server(String, Int), connection(String)
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL: return "서버와 연결할 수 없습니다. 잠시 후 다시 시도해주세요."
+        case .loginRequired: return "로그인이 필요합니다."
+        case .invalidResponse: return "오류가 발생했습니다."
+        case .validation(let message), .server(let message, _), .connection(let message): return message
+        }
+    }
+}
+
+struct APIEnvelope<T: Decodable>: Decodable {
+    let success: Bool
+    let message: String
+    let data: T?
+}
+struct AuthTokens: Codable { let accessToken: String; let refreshToken: String }
+private struct MyItems: Decodable { let count: Int; let items: [FinderItem] }
+private struct MatchPayload: Decodable { let status: MatchStatus; let matches: [MatchPayloadItem] }
+private struct MatchPayloadItem: Decodable {
+    let foundItem: FinderItem?
+    let lostItem: FinderItem?
+    let locationScore: Double
+    let textScore: Double?
+    let imageScore: Double?
+    let totalScore: Double?
+    let weightsCase: String?
+}
+
+@MainActor
+final class APIClient: ObservableObject {
+    // Debug builds talk to the iOS-only local backend (Backend/README.md); Release builds use the
+    // same production server as Android RetrofitClient.BASE_URL.
+    #if DEBUG
+    static let defaultBaseURL = "http://localhost:18081"
+    #else
+    static let defaultBaseURL = "https://finders.hyungyu.dev"
+    #endif
+    @Published private(set) var baseURLString: String
+    @Published private(set) var hasCredentials = false
+    private let session: URLSession
+    private let tokenStore: TokenStore
+    private var tokens: AuthTokens?
+    private var refreshTask: Task<AuthTokens, Error>?
+    private var environmentVersion = 0
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    init(baseURL: String? = nil, session: URLSession = .shared, tokenStore: TokenStore = KeychainTokenStore()) {
+        let saved = baseURL ?? UserDefaults.standard.string(forKey: "finders.serverURL") ?? Self.defaultBaseURL
+        baseURLString = (try? Self.normalizeURL(saved)) ?? Self.defaultBaseURL
+        self.session = session
+        self.tokenStore = tokenStore
+        tokens = try? tokenStore.load(for: baseURLString)
+        hasCredentials = tokens != nil
+    }
+
+    static func normalizeURL(_ value: String) throws -> String {
+        let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let components = URLComponents(string: value),
+              ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
+              let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil else { throw APIError.invalidURL }
+        return value.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+    }
+
+    func updateBaseURL(_ value: String) throws {
+        let normalized = try Self.normalizeURL(value)
+        guard normalized != baseURLString else { return }
+        environmentVersion += 1
+        refreshTask?.cancel(); refreshTask = nil
+        baseURLString = normalized
+        UserDefaults.standard.set(normalized, forKey: "finders.serverURL")
+        tokens = try tokenStore.load(for: normalized)
+        hasCredentials = tokens != nil
+    }
+
+    func imageURL(_ value: String?) -> URL? {
+        guard let value, !value.isEmpty else { return nil }
+        if let url = URL(string: value), url.scheme != nil { return url }
+        return URL(string: value, relativeTo: URL(string: baseURLString + "/"))?.absoluteURL
+    }
+
+    func login(email: String, password: String) async throws -> UserProfile {
+        let result: AuthTokens = try await request("auth/login", method: "POST", json: ["email": email, "password": password], authorize: false)
+        try saveTokens(result)
+        return try await me()
+    }
+
+    func sendVerification(email: String) async throws {
+        try await requestVoid("auth/email/send", method: "POST", query: [.init(name: "email", value: email)], authorize: false)
+    }
+
+    func signup(email: String, authCode: String, password: String, name: String) async throws {
+        try await requestVoid("auth/join", method: "POST", json: ["email": email, "authCode": authCode, "password": password, "name": name], authorize: false)
+    }
+
+    func me() async throws -> UserProfile { try await request("users/me", requiresLogin: true) }
+
+    func logout() async throws {
+        defer { clearCredentials() }
+        if tokens != nil { try await requestVoid("auth/logout", method: "POST", requiresLogin: true) }
+    }
+
+    func withdraw() async throws {
+        try await requestVoid("auth/withdraw", method: "DELETE", requiresLogin: true)
+        clearCredentials()
+    }
+
+    func clearCredentials() {
+        environmentVersion += 1
+        refreshTask?.cancel(); refreshTask = nil
+        tokens = nil; hasCredentials = false
+        try? tokenStore.remove(for: baseURLString)
+    }
+
+    func items(type: ItemType, buildingName: String? = nil) async throws -> [FinderItem] {
+        let query = type == .found && buildingName != nil ? [URLQueryItem(name: "buildingName", value: buildingName)] : []
+        let items: [FinderItem] = try await request(type.path, query: query)
+        return items.map { var item = $0; item.type = type; return item }
+    }
+
+    func item(type: ItemType, id: Int64) async throws -> FinderItem {
+        var result: FinderItem = try await request("\(type.path)/\(id)")
+        result.type = type
+        return result
+    }
+
+    func myItems(type: ItemType) async throws -> [FinderItem] {
+        let result: MyItems = try await request("users/me/\(type.path)", requiresLogin: true)
+        return result.items.map { var item = $0; item.type = type; return item }
+    }
+
+    func saveItem(type: ItemType, draft: ItemDraft, imageData: Data?, editingID: Int64? = nil) async throws -> FinderItem {
+        try draft.validated(type: type, hasImage: imageData != nil, isEditing: editingID != nil)
+        let requestData = try ItemRequestEncoder.encode(type: type, draft: draft)
+        let multipart = try MultipartBody(requestJSON: requestData, image: imageData)
+        let path = type.path + (editingID.map { "/\($0)" } ?? "")
+        var result: FinderItem = try await request(path, method: editingID == nil ? "POST" : "PATCH",
+            body: multipart.data, contentType: multipart.contentType, requiresLogin: true)
+        result.type = type
+        return result
+    }
+
+    func deleteItem(type: ItemType, id: Int64) async throws {
+        try await requestVoid("\(type.path)/\(id)", method: "DELETE", requiresLogin: true)
+    }
+
+    func markReturned(type: ItemType, id: Int64) async throws -> FinderItem {
+        var result: FinderItem = try await request("\(type.path)/\(id)/status", method: "PATCH", requiresLogin: true)
+        result.type = type
+        return result
+    }
+
+    func comments(type: ItemType, id: Int64) async throws -> [ItemComment] {
+        try await request("\(type.path)/\(id)/comments")
+    }
+
+    func addComment(type: ItemType, id: Int64, content: String) async throws -> ItemComment {
+        try validateComment(content)
+        return try await request("\(type.path)/\(id)/comments", method: "POST", json: ["content": content], requiresLogin: true)
+    }
+
+    func updateComment(type: ItemType, id: Int64, commentID: Int64, content: String) async throws -> ItemComment {
+        try validateComment(content)
+        return try await request("\(type.path)/\(id)/comments/\(commentID)", method: "PATCH", json: ["content": content], requiresLogin: true)
+    }
+
+    func deleteComment(type: ItemType, id: Int64, commentID: Int64) async throws {
+        try await requestVoid("\(type.path)/\(id)/comments/\(commentID)", method: "DELETE", requiresLogin: true)
+    }
+
+    func matches(type: ItemType, id: Int64) async throws -> MatchResult {
+        let result: MatchPayload = try await request("\(type.path)/\(id)/matches", acceptsMatchFailure: true)
+        let matches = result.matches.compactMap { match -> ItemMatch? in
+            guard var item = type == .lost ? match.foundItem : match.lostItem else { return nil }
+            item.type = type == .lost ? .found : .lost
+            return ItemMatch(item: item, locationScore: match.locationScore, textScore: match.textScore,
+                             imageScore: match.imageScore, totalScore: match.totalScore, weightsCase: match.weightsCase)
+        }
+        return MatchResult(status: result.status, matches: matches)
+    }
+
+    /// Cancellation-aware polling. A calculation taking longer than the limit remains visibly calculating.
+    func waitForMatches(type: ItemType, id: Int64, attempts: Int = 12) async throws -> MatchResult {
+        var result = try await matches(type: type, id: id)
+        for _ in 0..<max(0, attempts - 1) where result.status == .calculating {
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            result = try await matches(type: type, id: id)
+        }
+        return result
+    }
+
+    func rooms(page: Int = 0) async throws -> [ChatRoom] {
+        try await request("chat/rooms", query: [.init(name: "page", value: String(page))], requiresLogin: true)
+    }
+
+    /// Post-scoped room (postType "LOST"/"FOUND" + postId) or, with both nil, the legacy general room.
+    /// The server rejects a request that carries only one of the two values.
+    func createRoom(recipientId: Int64, postType: String? = nil, postId: Int64? = nil) async throws -> ChatRoom {
+        struct CreateRoom: Encodable { let recipientId: Int64; let postType: String?; let postId: Int64? }
+        guard (postType == nil) == (postId == nil) else { throw APIError.invalidURL }
+        return try await request("chat/rooms", method: "POST",
+            body: try encoder.encode(CreateRoom(recipientId: recipientId, postType: postType, postId: postId)), requiresLogin: true)
+    }
+
+    func messages(roomId: Int64, beforeID: Int64? = nil, size: Int = 50) async throws -> [ChatMessage] {
+        var query = [URLQueryItem(name: "size", value: String(min(100, max(1, size))))]
+        if let beforeID { query.append(.init(name: "beforeId", value: String(beforeID))) }
+        let items: [ChatMessage] = try await request("chat/rooms/\(roomId)/messages", query: query, requiresLogin: true)
+        return items.sorted { $0.id < $1.id }
+    }
+
+    func readState(roomId: Int64) async throws -> ChatReadState {
+        try await request("chat/rooms/\(roomId)/read", requiresLogin: true)
+    }
+
+    @discardableResult
+    func markRead(roomId: Int64, lastReadMessageID: Int64) async throws -> ChatReadReceipt {
+        try await request("chat/rooms/\(roomId)/read", method: "PATCH",
+            body: try encoder.encode(["lastReadMessageId": lastReadMessageID]), requiresLogin: true)
+    }
+
+    func leaveRoom(roomId: Int64) async throws {
+        try await requestVoid("chat/rooms/\(roomId)/membership", method: "DELETE", requiresLogin: true)
+    }
+
+    func freshAccessToken() async throws -> String {
+        guard let tokens else { throw APIError.loginRequired }
+        let parts = tokens.accessToken.split(separator: ".")
+        if parts.count == 3 {
+            var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
+            if let data = Data(base64Encoded: payload), let claims = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let expiry = claims["exp"] as? Double, expiry < Date().timeIntervalSince1970 + 30 {
+                return try await refresh().accessToken
+            }
+        }
+        return tokens.accessToken
+    }
+
+    private func saveTokens(_ tokens: AuthTokens) throws {
+        try tokenStore.save(tokens, for: baseURLString)
+        self.tokens = tokens; hasCredentials = true
+    }
+
+    private func refresh() async throws -> AuthTokens {
+        if let refreshTask { return try await refreshTask.value }
+        guard let tokens else { throw APIError.loginRequired }
+        let version = environmentVersion
+        let task = Task { @MainActor [weak self] () throws -> AuthTokens in
+            guard let self else { throw CancellationError() }
+            let result: AuthTokens = try await self.request("auth/reissue", method: "POST", json: ["refreshToken": tokens.refreshToken], authorize: false)
+            guard version == self.environmentVersion else { throw CancellationError() }
+            try self.saveTokens(result)
+            return result
+        }
+        refreshTask = task
+        defer { if version == environmentVersion { refreshTask = nil } }
+        do {
+            let result = try await task.value
+            guard version == environmentVersion else { throw CancellationError() }
+            return result
+        } catch {
+            if version == environmentVersion, case APIError.server(_, let code) = error, [400, 401, 403].contains(code) {
+                clearCredentials()
+                throw APIError.loginRequired
+            }
+            throw error
+        }
+    }
+
+    private func request<T: Decodable>(_ path: String, method: String = "GET", query: [URLQueryItem] = [],
+        json: [String: String]? = nil, body: Data? = nil, contentType: String = "application/json",
+        requiresLogin: Bool = false, authorize: Bool = true, acceptsMatchFailure: Bool = false) async throws -> T {
+        let data = try await perform(path, method: method, query: query, body: try json.map(encoder.encode) ?? body,
+                                    contentType: contentType, requiresLogin: requiresLogin, authorize: authorize,
+                                    acceptsMatchFailure: acceptsMatchFailure)
+        do {
+            let envelope = try decoder.decode(APIEnvelope<T>.self, from: data)
+            guard envelope.success, let result = envelope.data else { throw APIError.server(envelope.message, 200) }
+            return result
+        } catch let error as APIError { throw error }
+          catch { throw APIError.invalidResponse }
+    }
+
+    private func requestVoid(_ path: String, method: String, query: [URLQueryItem] = [], json: [String: String]? = nil,
+        requiresLogin: Bool = false, authorize: Bool = true) async throws {
+        _ = try await perform(path, method: method, query: query, body: try json.map(encoder.encode),
+            contentType: "application/json", requiresLogin: requiresLogin, authorize: authorize)
+    }
+
+    private func perform(_ path: String, method: String, query: [URLQueryItem], body: Data?, contentType: String,
+        requiresLogin: Bool, authorize: Bool, acceptsMatchFailure: Bool = false, retried: Bool = false) async throws -> Data {
+        let version = environmentVersion
+        if requiresLogin && tokens == nil { throw APIError.loginRequired }
+        guard var components = URLComponents(string: baseURLString + "/api/v1/" + path) else { throw APIError.invalidURL }
+        if !query.isEmpty { components.queryItems = query }
+        guard let url = components.url else { throw APIError.invalidURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = method; request.httpBody = body; request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if body != nil { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        // The existing Spring security chain can return 403 for an expired bearer token.
+        // Refresh by JWT expiry before REST calls; genuine ownership 403 errors stay forbidden.
+        if authorize, tokens != nil {
+            let token = try await freshAccessToken()
+            guard version == environmentVersion else { throw CancellationError() }
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        let data: Data
+        let response: URLResponse
+        do { (data, response) = try await session.data(for: request) }
+        catch let error as URLError {
+            if error.code == .cancelled { throw CancellationError() }
+            throw APIError.connection("서버와 연결할 수 없습니다. 잠시 후 다시 시도해주세요.")
+        }
+        guard version == environmentVersion else { throw CancellationError() }
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        if http.statusCode == 401, authorize, tokens != nil, !retried {
+            // Another request may already have refreshed while this request was in flight.
+            if request.value(forHTTPHeaderField: "Authorization") == tokens.map({ "Bearer \($0.accessToken)" }) {
+                _ = try await refresh()
+            }
+            return try await perform(path, method: method, query: query, body: body, contentType: contentType,
+                requiresLogin: requiresLogin, authorize: authorize, acceptsMatchFailure: acceptsMatchFailure, retried: true)
+        }
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let isFailedMatch = acceptsMatchFailure && http.statusCode == 503 && object?["success"] as? Bool == true
+            && (object?["data"] as? [String: Any])?["status"] as? String == "FAILED"
+        guard (200..<300).contains(http.statusCode) || isFailedMatch else {
+            if http.statusCode == 401, authorize { clearCredentials(); throw APIError.loginRequired }
+            var message = object?["message"] as? String ?? (http.statusCode == 403 ? "요청을 처리할 수 없습니다." : "요청을 처리할 수 없습니다. (HTTP \(http.statusCode))")
+            if let errors = object?["errors"] as? [String: String], !errors.isEmpty {
+                message = errors.sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
+            }
+            throw APIError.server(message, http.statusCode)
+        }
+        if let success = object?["success"] as? Bool, !success {
+            throw APIError.server(object?["message"] as? String ?? "요청을 처리할 수 없습니다.", http.statusCode)
+        }
+        return data
+    }
+
+    private func validateComment(_ content: String) throws {
+        guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, content.count <= 1000 else {
+            throw APIError.validation("댓글은 1자 이상 1000자 이하여야 합니다.")
+        }
+    }
+}
+
+enum ItemRequestEncoder {
+    static func encode(type: ItemType, draft: ItemDraft) throws -> Data {
+        var request: [String: Any] = ["title": draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
+                                      "kind": draft.kind, "content": draft.content.trimmingCharacters(in: .whitespacesAndNewlines)]
+        if type == .found {
+            request["location"] = draft.locationType == .indoor
+                ? ["type": "INDOOR", "buildingName": draft.buildingName, "floor": draft.floor]
+                : ["type": "OUTDOOR", "latitude": draft.latitude, "longitude": draft.longitude]
+        } else {
+            request["indoorSpots"] = draft.indoorSpots.map { ["buildingName": $0.buildingName, "floor": $0.floor] as [String: Any] }
+            request["outdoorPoints"] = draft.outdoorPoints.map { ["latitude": $0.latitude, "longitude": $0.longitude] }
+        }
+        return try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])
+    }
+}
+
+struct MultipartBody {
+    let data: Data
+    let contentType: String
+    init(requestJSON: Data, image: Data?, boundary: String = "Finders-\(UUID().uuidString)") throws {
+        var body = Data()
+        func append(_ string: String) { body.append(Data(string.utf8)) }
+        append("--\(boundary)\r\nContent-Disposition: form-data; name=\"request\"\r\nContent-Type: application/json; charset=utf-8\r\n\r\n")
+        body.append(requestJSON); append("\r\n")
+        if let image {
+            guard !image.isEmpty, image.count <= 10 * 1024 * 1024 else { throw APIError.validation("이미지는 최대 10MB까지 등록할 수 있습니다.") }
+            let mime: String, ext: String
+            if image.starts(with: [0xFF, 0xD8, 0xFF]) { mime = "image/jpeg"; ext = "jpg" }
+            else if image.starts(with: [0x89, 0x50, 0x4E, 0x47]) { mime = "image/png"; ext = "png" }
+            else if image.count > 12, String(data: image.prefix(4), encoding: .ascii) == "RIFF",
+                    String(data: image[8..<12], encoding: .ascii) == "WEBP" { mime = "image/webp"; ext = "webp" }
+            else { throw APIError.validation("JPEG, PNG, WEBP 이미지만 등록할 수 있습니다.") }
+            append("--\(boundary)\r\nContent-Disposition: form-data; name=\"image\"; filename=\"photo.\(ext)\"\r\nContent-Type: \(mime)\r\n\r\n")
+            body.append(image); append("\r\n")
+        }
+        append("--\(boundary)--\r\n")
+        data = body; contentType = "multipart/form-data; boundary=\(boundary)"
+    }
+}
