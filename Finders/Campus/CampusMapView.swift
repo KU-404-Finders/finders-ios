@@ -15,7 +15,7 @@ struct CampusMapView: View {
     @State private var zoom: CGFloat = 1
     @State private var pan: CGSize = .zero
     @GestureState private var drag: CGSize = .zero
-    @GestureState private var pinch: CGFloat = 1
+    @State private var pinch: CGFloat = 1
     @State private var pinchAnchor: UnitPoint = .center
     private var mapPoints: [CampusCoordinate] {
         store.mapGeometry.points
@@ -63,10 +63,6 @@ struct CampusMapView: View {
                                                  height: pan.height + value.translation.height + fling.height * 0.35)
                             withAnimation(.interpolatingSpring(stiffness: 180, damping: 26)) { pan = projection.clamp(settled) }
                         })
-                    .simultaneousGesture(MagnifyGesture(minimumScaleDelta: 0.01)
-                        .updating($pinch) { value, state, _ in state = value.magnification }
-                        .onChanged { value in pinchAnchor = value.startAnchor }
-                        .onEnded { value in commitPinch(value.magnification, size: proxy.size) })
                     .simultaneousGesture(SpatialTapGesture().onEnded { tap in
                         let point = projection.coordinate(tap.location)
                         guard store.mapGeometry.contains(point) else { return }
@@ -79,6 +75,15 @@ struct CampusMapView: View {
                         }
                     })
                     .accessibilityLabel("캠퍼스 지도")
+                // Pinch arrives through UIKit so an enclosing ScrollView cannot steal the second finger.
+                MapPinchBridge(mapSize: proxy.size, onChanged: { scale, anchor in
+                    let size = proxy.size
+                    pinchAnchor = UnitPoint(x: size.width > 0 ? anchor.x / size.width : 0.5, y: size.height > 0 ? anchor.y / size.height : 0.5)
+                    pinch = scale
+                }, onEnded: { scale in
+                    commitPinch(scale, size: proxy.size)
+                    pinch = 1
+                }).frame(width: 0, height: 0).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).allowsHitTesting(false)
                 HStack(spacing: 4) {
                     zoomButton(symbol: "minus", label: "축소") { changeZoom(zoom / 1.3, size: proxy.size) }
                     zoomButton(symbol: "plus", label: "확대") { changeZoom(zoom * 1.3, size: proxy.size) }
