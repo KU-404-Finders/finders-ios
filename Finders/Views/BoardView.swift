@@ -28,12 +28,11 @@ struct BoardView: View {
                                 .padding(.horizontal, 16)
                             sectionHeader(
                                 title: selectedBuilding.map { "\($0) 게시물" } ?? "전체 구역 게시물",
-                                subtitle: selectedBuilding == nil ? "지도에서 건물을 누르면 그 건물의 습득물만 볼 수 있어요" : nil,
                                 trailing: selectedBuilding == nil ? nil : ("전체보기", { self.selectedBuilding = nil })
                             ).padding(.top, 22)
                         }
                     } else {
-                        sectionHeader(title: "전체 분실물 게시물", subtitle: "최근 등록된 분실물 순으로 보여드려요", trailing: nil)
+                        sectionHeader(title: "전체 분실물 게시물", trailing: nil)
                     }
                     if loading { ProgressView().frame(maxWidth: .infinity).padding(10) }
                     if let error { ErrorNotice(message: error, retry: { Task { await load() } }).padding(.horizontal, 20) }
@@ -58,7 +57,7 @@ struct BoardView: View {
         .navigationDestination(isPresented: $showsSearch) { SearchView() }
         .navigationDestination(isPresented: $showsCompose) { ComposeView(type: type) }
     }
-    private func sectionHeader(title: String, subtitle: String?, trailing: (String, () -> Void)?) -> some View {
+    private func sectionHeader(title: String, trailing: (String, () -> Void)?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "mappin.and.ellipse").font(.system(size: 14, weight: .semibold)).foregroundStyle(FinderTheme.green)
@@ -69,7 +68,6 @@ struct BoardView: View {
                         .padding(.horizontal, 12).padding(.vertical, 6).background(FinderTheme.mint, in: Capsule())
                 }
             }
-            if let subtitle { Text(subtitle).finderFont(12).foregroundStyle(FinderTheme.textGray) }
             Rectangle().fill(Color.black.opacity(0.08)).frame(height: 1).padding(.top, 2)
         }.padding(.horizontal, 20).padding(.bottom, 2)
     }

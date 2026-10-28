@@ -176,7 +176,10 @@ private struct ChatConversationView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var draft = ""
     @State private var sendError: String?
+    // The STOMP handshake normally finishes well under a second; only show "connecting" if it drags on.
+    @State private var connectionSlow = false
     @FocusState private var composerFocused: Bool
+    private var showsConnectionBanner: Bool { chat.errorMessage != nil || (!chat.isConnected && connectionSlow) }
     private var canSend: Bool { chat.isConnected && !draft.trimmed.isEmpty && !chat.isSending }
 
     init(room: ChatRoom, api: APIClient, currentUserID: Int64?) {
@@ -189,7 +192,7 @@ private struct ChatConversationView: View {
             FinderNavBar(title: room.displayTitle, subtitle: room.roomSubtitle, onBack: { dismiss() }) {
                 FinderAvatar(systemName: room.symbolName, diameter: 36, muted: room.postType == nil).padding(.trailing, 8)
             }
-            if !chat.isConnected || chat.errorMessage != nil { connectionBanner }
+            if showsConnectionBanner { connectionBanner }
             if chat.isLoading && chat.messages.isEmpty {
                 ProgressView().tint(ChatColors.green).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if chat.messages.isEmpty {
@@ -231,6 +234,12 @@ private struct ChatConversationView: View {
             composer
         }.background(.white).foregroundStyle(ChatColors.text)
             .task(id: room.id) { await chat.connect(roomID: room.id) }
+            .task(id: chat.isConnected) {
+                connectionSlow = false
+                guard !chat.isConnected else { return }
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled && !chat.isConnected { withAnimation { connectionSlow = true } }
+            }
             .onDisappear { chat.disconnect() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { chat.disconnect() }

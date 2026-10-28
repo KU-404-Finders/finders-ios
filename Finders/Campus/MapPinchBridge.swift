@@ -34,6 +34,7 @@ struct MapPinchBridge: UIViewRepresentable {
         var onChanged: ((CGFloat, CGPoint) -> Void)?
         var onEnded: ((CGFloat) -> Void)?
         weak var anchorView: UIView?
+        weak var scrollView: UIScrollView?
         private var startAnchor: CGPoint = .zero
 
         lazy var pinch: UIPinchGestureRecognizer = {
@@ -49,13 +50,17 @@ struct MapPinchBridge: UIViewRepresentable {
             guard let anchorView else { return }
             switch recognizer.state {
             case .began:
+                // Freeze the page while zooming: a pan the first finger already started would otherwise keep scrolling.
+                scrollView?.isScrollEnabled = false
                 startAnchor = recognizer.location(in: anchorView)
                 onChanged?(recognizer.scale, startAnchor)
             case .changed:
                 onChanged?(recognizer.scale, startAnchor)
             case .ended:
+                scrollView?.isScrollEnabled = true
                 onEnded?(recognizer.scale)
             case .cancelled, .failed:
+                scrollView?.isScrollEnabled = true
                 onEnded?(1)
             default:
                 break
@@ -87,6 +92,7 @@ struct MapPinchBridge: UIViewRepresentable {
             }
             // Two-finger drags should zoom the map, not scroll the page.
             scrollView?.panGestureRecognizer.maximumNumberOfTouches = 1
+            coordinator.scrollView = scrollView
             let target = scrollView ?? topMost
             if coordinator.pinch.view !== target {
                 coordinator.pinch.view?.removeGestureRecognizer(coordinator.pinch)

@@ -56,12 +56,11 @@ struct CampusMapView: View {
                     .gesture(DragGesture(minimumDistance: 6)
                         .updating($drag) { value, state, _ in state = value.translation }
                         .onEnded { value in
-                            // Carry a little momentum so a flick does not stop dead under the finger.
-                            let fling = CGSize(width: value.predictedEndTranslation.width - value.translation.width,
-                                               height: value.predictedEndTranslation.height - value.translation.height)
-                            let settled = CGSize(width: pan.width + value.translation.width + fling.width * 0.35,
-                                                 height: pan.height + value.translation.height + fling.height * 0.35)
-                            withAnimation(.interpolatingSpring(stiffness: 180, damping: 26)) { pan = projection.clamp(settled) }
+                            // Stop exactly where the finger lifts; no momentum or settling animation.
+                            var transaction = Transaction(); transaction.disablesAnimations = true
+                            withTransaction(transaction) {
+                                pan = projection.clamp(CGSize(width: pan.width + value.translation.width, height: pan.height + value.translation.height))
+                            }
                         })
                     .simultaneousGesture(SpatialTapGesture().onEnded { tap in
                         let point = projection.coordinate(tap.location)
