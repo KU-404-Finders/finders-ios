@@ -15,5 +15,9 @@
 <key>UILaunchScreen</key><dict><key>UIColorName</key><string>LaunchBackground</string></dict>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 <key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+<!-- Data-only FCM messages (content-available) wake the app so it can post a local notification. -->
+<key>UIBackgroundModes</key><array><string>remote-notification</string></array>
+<!-- FindersAppDelegate forwards the APNs token to Firebase itself; no method swizzling. -->
+<key>FirebaseAppDelegateProxyEnabled</key><false/>
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 </dict></plist>

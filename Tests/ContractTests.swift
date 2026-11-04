@@ -38,6 +38,59 @@ struct ContractTests {
                    "Post-scoped rooms show the post title, last message, and last message time")
         let message = try JSONDecoder().decode(ChatMessage.self, from: Data(#"{"id":1,"roomId":1,"senderId":1,"content":"안녕하세요","createdAt":"2026-10-24T08:00:00Z","unreadCount":1,"postType":"FOUND","postId":10}"#.utf8))
         try expect(message.unreadCount == 1 && message.postId == 10, "Messages carry unreadCount and post identifiers")
+        // Profile: the server's UserMeResponse has no role; Android gates the admin menu on role == "ADMIN".
+        let profile = try JSONDecoder().decode(UserProfile.self, from: Data(#"{"id":1,"email":"me@konkuk.ac.kr","name":"김건국","foundItemCount":2,"lostItemCount":3}"#.utf8))
+        let admin = try JSONDecoder().decode(UserProfile.self, from: Data(#"{"id":1,"email":"me@konkuk.ac.kr","name":"김건국","foundItemCount":2,"lostItemCount":3,"role":"ADMIN"}"#.utf8))
+        try expect(!profile.isAdmin && admin.isAdmin, "Admin entry depends on an explicit ADMIN role")
+        try moderationContracts()
+        try notificationContracts()
+        try passwordResetContracts()
+    }
+
+    /// Server docs/report-block.md: five reasons in the Android dialog order, receipts as the server sends them.
+    static func moderationContracts() throws {
+        let serverCodes = ["SPAM_ADVERTISEMENT", "INAPPROPRIATE_CONTENT", "FALSE_INFORMATION", "UNRELATED_CONTENT", "OTHER"]
+        try expect(ReportReason.allCases.map(\.rawValue) == serverCodes, "Report reason codes must match the server enum in order")
+        try expect(ReportReason.allCases.map(\.label) == ["스팸 또는 광고성 게시글", "부적절한 내용", "허위 정보", "분실물/습득물과 관련 없는 게시글", "기타"],
+                   "Report reason labels must match the dialog copy")
+        let receipt = try JSONDecoder().decode(ReportReceipt.self, from: Data(#"{"id":1,"postType":"FOUND","postId":1,"postTitle":"채팅 테스트용 검은 지갑","reportedUserId":2,"reason":"SPAM_ADVERTISEMENT","reasonLabel":"스팸 또는 광고성 게시글","detail":null,"status":"RECEIVED","createdAt":"2026-10-27T08:00:00Z"}"#.utf8))
+        try expect(receipt.reportedUserId == 2 && receipt.status == "RECEIVED", "Report receipt decoding")
+        let future = try JSONDecoder().decode(ReportReceipt.self, from: Data(#"{"id":2,"postType":"LOST","postId":3,"reason":"NEW_CODE","createdAt":"2026-10-27T08:00:00Z"}"#.utf8))
+        try expect(future.reason == "NEW_CODE", "An added server reason must not break decoding")
+        let block = try JSONDecoder().decode(BlockReceipt.self, from: Data(#"{"blockedUserId":2,"createdAt":"2026-10-27T08:00:00Z"}"#.utf8))
+        try expect(block.id == 2, "Block receipt decoding")
+    }
+
+    /// Android NotificationTarget.kt parsing and FindersNotificationHelper tags.
+    static func notificationContracts() throws {
+        try expect(NotificationTarget(type: "CHAT", roomId: "123", postId: nil, postType: nil) == .chat(roomID: 123), "CHAT uses roomId")
+        try expect(NotificationTarget(type: "chat", roomId: "0", postId: nil, postType: nil) == nil, "Non-positive room ids are ignored")
+        try expect(NotificationTarget(type: "COMMENT", roomId: nil, postId: "7", postType: "found") == .post(postID: 7, postType: .found), "COMMENT opens the post")
+        try expect(NotificationTarget(type: "MATCH", roomId: nil, postId: "7", postType: "LOST") == .post(postID: 7, postType: .lost), "MATCH opens the post")
+        try expect(NotificationTarget(type: "POST", roomId: nil, postId: "7", postType: "ALL") == nil, "Unknown post types are ignored")
+        try expect(NotificationTarget(type: "SYSTEM", roomId: "1", postId: "1", postType: "LOST") == nil, "Unknown types are ignored")
+        let remote: [AnyHashable: Any] = ["type": "CHAT", "roomId": "9", "aps": ["content-available": 1]]
+        try expect(NotificationTarget(userInfo: remote) == .chat(roomID: 9), "Remote payload strings are parsed")
+        let numeric: [AnyHashable: Any] = ["type": "POST", "postId": NSNumber(value: 4), "postType": "FOUND"]
+        try expect(NotificationTarget(userInfo: numeric) == .post(postID: 4, postType: .found), "Numeric payload values are accepted")
+        let post = NotificationTarget.post(postID: 7, postType: .found)
+        try expect(post.tag(kind: "COMMENT") == "COMMENT_FOUND_7" && post.tag(kind: "MATCH") == "MATCH_FOUND_7" && post.tag(kind: nil) == "POST_FOUND_7",
+                   "Comment, match and post notifications keep separate slots per post")
+        try expect(NotificationTarget.chat(roomID: 3).tag(kind: "CHAT") == "CHAT_3", "Chat notifications replace per room")
+        try expect(NotificationTarget(userInfo: post.userInfo) == post && post.userInfo["postType"] == "FOUND", "Local notification payload round-trips")
+    }
+
+    /// Android PasswordResetViewModel input rules.
+    static func passwordResetContracts() throws {
+        try expect(PasswordResetRules.fullEmail(" student ") == "student@konkuk.ac.kr", "Prefix gets the school domain")
+        try expect(PasswordResetRules.fullEmail("student@konkuk.ac.kr") == "student@konkuk.ac.kr", "A full address is kept")
+        try expect(PasswordResetRules.isValidEmail("student") && !PasswordResetRules.isValidEmail(" ") && !PasswordResetRules.isValidEmail("a@b"), "Email prefix validation")
+        try expect(PasswordResetRules.isValidCode("012345") && !PasswordResetRules.isValidCode("12345") && !PasswordResetRules.isValidCode("12345a"), "Six digit code")
+        try expect(PasswordResetRules.isValidPassword("finders123") && !PasswordResetRules.isValidPassword("finders") && !PasswordResetRules.isValidPassword("123456")
+                   && !PasswordResetRules.isValidPassword("한글pw123") && !PasswordResetRules.isValidPassword(String(repeating: "a", count: 72) + "1"),
+                   "ASCII letters and digits, both present, 6-72 characters")
+        let token = try JSONDecoder().decode(PasswordResetToken.self, from: Data(#"{"resetToken":"abc","expiresInSeconds":600}"#.utf8))
+        try expect(token.resetToken == "abc" && token.expiresInSeconds == 600, "Verify response decoding")
     }
 
     @MainActor
@@ -176,6 +229,7 @@ struct ContractTests {
         let counter = RequestCounter()
         let unauthorized = RequestCounter()
         let profileRequests = RequestCounter()
+        let captured = CapturedRequests()
         StubURLProtocol.handler = { request in
             let path = request.url!.path
             if path == "/api/v1/auth/reissue" {
@@ -202,8 +256,42 @@ struct ContractTests {
             if path == "/api/v1/chat/rooms/7/messages" {
                 return (200, #"{"success":true,"message":"대화","data":[{"id":2,"roomId":7,"senderId":2,"content":"나중 메시지","createdAt":"2026-10-08T01:01:00Z","unreadCount":1},{"id":1,"roomId":7,"senderId":1,"content":"이전 메시지","createdAt":"2026-10-08T01:00:00Z","unreadCount":0}]}"#)
             }
+            if path == "/api/v1/chat/rooms" {
+                let page = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "page" }?.value
+                return page == "0"
+                    ? (200, #"{"success":true,"message":"목록","data":[{"id":1,"creatorId":1,"recipientId":2,"createdAt":"2026-10-24T08:00:00Z"}]}"#)
+                    : (200, #"{"success":true,"message":"목록","data":[{"id":7,"creatorId":1,"recipientId":3,"createdAt":"2026-10-24T08:00:00Z","postType":"FOUND","postId":4,"postTitle":"검은 지갑"}]}"#)
+            }
+            if path == "/api/v1/users/me/push-devices" {
+                captured.record(request)
+                return request.httpMethod == "PUT" ? (200, #"{"success":true,"message":"등록","data":null}"#) : (405, #"{"success":false,"message":"method"}"#)
+            }
+            if path == "/api/v1/users/me/push-devices/fid-ABC_123" && request.httpMethod == "DELETE" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"해제","data":null}"#)
+            }
+            if path == "/api/v1/reports" && request.httpMethod == "POST" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"신고가 정상적으로 접수되었습니다.","data":{"id":1,"postType":"FOUND","postId":4,"reportedUserId":2,"reason":"OTHER","createdAt":"2026-10-27T08:00:00Z"}}"#)
+            }
+            if path == "/api/v1/users/2/block" && request.httpMethod == "POST" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"차단","data":{"blockedUserId":2,"createdAt":"2026-10-27T08:00:00Z"}}"#)
+            }
+            if path == "/api/v1/auth/password-reset/request" {
+                captured.record(request)
+                return (429, #"{"success":false,"message":"요청이 너무 많습니다."}"#)
+            }
+            if path == "/api/v1/auth/password-reset/verify" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"확인","data":{"resetToken":"tok-1","expiresInSeconds":600}}"#)
+            }
+            if path == "/api/v1/auth/password-reset/confirm" {
+                return (400, #"{"success":false,"message":"입력 오류","errors":{"newPassword":"영문과 숫자를 포함한 6~72자","newPasswordConfirm":"비밀번호가 일치하지 않습니다."}}"#)
+            }
             return (400, #"{"success":false,"message":"입력 오류","errors":{"title":"제목을 입력해 주세요."}}"#)
         }
+        StubURLProtocol.responseHeaders = { request in request.url!.path.hasSuffix("/password-reset/request") ? ["Retry-After": "30"] : [:] }
         async let first = api.me()
         async let second = api.me()
         let profiles = try await [first, second]
@@ -224,8 +312,43 @@ struct ContractTests {
         let history = try await api.messages(roomId: 7)
         try expect(history.map(\.id) == [1, 2], "Descending server history must become chronological")
         do { _ = try await api.item(type: .lost, id: 999); throw TestFailure(description: "HTTP error accepted") }
-        catch let error as APIError { try expect(error.localizedDescription == "제목을 입력해 주세요.", "Validation fields must reach users") }
+        catch let error as APIError {
+            try expect(error.localizedDescription == "제목을 입력해 주세요." && error.fieldErrors["title"] != nil && error.statusCode == 400, "Validation fields must reach users")
+        }
         try expect(api.imageURL("/uploads/test.jpg")?.absoluteString == base + "/uploads/test.jpg", "Relative image URLs use selected server")
+        // Push devices (server docs/push-notifications.md): PUT with platform + installationId, DELETE by path.
+        try await api.registerPushDevice(installationID: " fid-ABC_123 ")
+        let registration = captured.last!
+        let registrationBody = try JSONSerialization.jsonObject(with: registration.body) as! [String: String]
+        try expect(registration.method == "PUT" && registrationBody == ["platform": "IOS", "installationId": "fid-ABC_123"] && registration.authorization == "Bearer new",
+                   "Device registration must send the trimmed installation ID with the platform and the JWT")
+        try await api.unregisterPushDevice(installationID: "fid-ABC_123")
+        try expect(captured.last!.method == "DELETE" && captured.last!.path == "/api/v1/users/me/push-devices/fid-ABC_123", "Device removal targets the installation path")
+        do { _ = try await api.registerPushDevice(installationID: " "); throw TestFailure(description: "Blank installation ID accepted") }
+        catch is APIError {}
+        let roomSeven = try await api.findRoom(id: 7)
+        let missingRoom = try await api.findRoom(id: 99, maxPages: 2)
+        try expect(roomSeven?.postId == 4 && missingRoom == nil, "Rooms are found across pages and missing rooms return nil")
+        // Reports and blocks (server docs/report-block.md).
+        let receipt = try await api.report(type: .found, id: 4, reason: .other, detail: "  ")
+        let reportBody = try JSONSerialization.jsonObject(with: captured.last!.body) as! [String: Any]
+        try expect(reportBody["postType"] as? String == "FOUND" && reportBody["postId"] as? Int == 4 && reportBody["reason"] as? String == "OTHER"
+                   && reportBody["detail"] == nil && receipt.reason == "OTHER", "Reports send server enum values and omit blank detail")
+        let block = try await api.block(userID: 2)
+        try expect(block.blockedUserId == 2 && captured.last!.method == "POST", "Blocking posts to the author's user id")
+        // Password reset: Retry-After on 429, token on verify, field errors on confirm.
+        do { try await api.requestPasswordReset(email: "student@konkuk.ac.kr"); throw TestFailure(description: "429 accepted") }
+        catch APIError.rateLimited(let message, let retryAfter) {
+            try expect(message == "요청이 너무 많습니다." && retryAfter == 30 && captured.last!.authorization == nil, "Rate limits carry Retry-After and no JWT")
+        }
+        let resetToken = try await api.verifyPasswordReset(email: "student@konkuk.ac.kr", authCode: "012345")
+        try expect(resetToken == "tok-1", "Verify returns the reset token")
+        let verifyBody = try JSONSerialization.jsonObject(with: captured.last!.body) as! [String: String]
+        try expect(verifyBody == ["email": "student@konkuk.ac.kr", "authCode": "012345"], "Verify sends email and authCode")
+        do { try await api.confirmPasswordReset(resetToken: "tok-1", newPassword: "a", newPasswordConfirm: "b"); throw TestFailure(description: "400 accepted") }
+        catch APIError.invalidFields(_, let fields, let status) {
+            try expect(status == 400 && fields["newPasswordConfirm"] == "비밀번호가 일치하지 않습니다." && fields.count == 2, "Confirm field errors are keyed by field")
+        }
         let appSession = AppSession(client: api)
         let profilesBeforeRestore = profileRequests.value
         async let restoreA: Void = appSession.restore()
@@ -253,13 +376,45 @@ private final class RequestCounter {
     func increment() { lock.lock(); defer { lock.unlock() }; count += 1 }
     var value: Int { lock.lock(); defer { lock.unlock() }; return count }
 }
+/// URLSession hands URLProtocol a body stream rather than `httpBody`; collect it for assertions.
+private struct CapturedRequest {
+    let method: String
+    let path: String
+    let authorization: String?
+    let body: Data
+    init(_ request: URLRequest) {
+        method = request.httpMethod ?? ""
+        path = request.url?.path ?? ""
+        authorization = request.value(forHTTPHeaderField: "Authorization")
+        var data = request.httpBody ?? Data()
+        if data.isEmpty, let stream = request.httpBodyStream {
+            stream.open(); defer { stream.close() }
+            let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 4096); defer { buffer.deallocate() }
+            while stream.hasBytesAvailable {
+                let read = stream.read(buffer, maxLength: 4096)
+                guard read > 0 else { break }
+                data.append(buffer, count: read)
+            }
+        }
+        body = data
+    }
+}
+private final class CapturedRequests {
+    private let lock = NSLock()
+    private var requests: [CapturedRequest] = []
+    func record(_ request: URLRequest) { lock.lock(); defer { lock.unlock() }; requests.append(CapturedRequest(request)) }
+    var last: CapturedRequest? { lock.lock(); defer { lock.unlock() }; return requests.last }
+}
 private final class StubURLProtocol: URLProtocol {
     static var handler: ((URLRequest) -> (Int, String))?
+    static var responseHeaders: ((URLRequest) -> [String: String])?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let result = Self.handler!(request)
-        let response = HTTPURLResponse(url: request.url!, statusCode: result.0, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        var headers = ["Content-Type": "application/json"]
+        Self.responseHeaders?(request).forEach { headers[$0.key] = $0.value }
+        let response = HTTPURLResponse(url: request.url!, statusCode: result.0, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(result.1.utf8))
         client?.urlProtocolDidFinishLoading(self)

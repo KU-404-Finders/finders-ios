@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 // HomeScreen.kt + FoundBoardScreen.kt / LostBoardScreen.kt.
 struct BoardView: View {
@@ -54,6 +55,8 @@ struct BoardView: View {
         .background(FinderTheme.canvas)
         .toolbar(.hidden, for: .navigationBar)
         .task(id: "\(type.rawValue)-\(selectedBuilding ?? "")") { await load() }
+        // After a block the server hides that author's posts; reload instead of showing stale cards.
+        .onReceive(NotificationCenter.default.publisher(for: .findersModerationChanged)) { _ in Task { await load() } }
         .navigationDestination(isPresented: $showsSearch) { SearchView() }
         .navigationDestination(isPresented: $showsCompose) { ComposeView(type: type) }
     }

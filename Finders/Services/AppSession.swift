@@ -14,6 +14,7 @@ final class AppSession: ObservableObject {
 
     init(client: APIClient? = nil) {
         self.client = client ?? APIClient()
+        PushDeviceRegistrar.shared.attach(api: self.client)
         credentialObserver = self.client.$hasCredentials.sink { [weak self] available in
             guard !available else { return }
             // Publish after APIClient's willSet notification has completed.
@@ -42,12 +43,16 @@ final class AppSession: ObservableObject {
     func login(email: String, password: String) async throws {
         user = try await client.login(email: email.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
         isDemo = false; errorMessage = nil
+        // Android LoginViewModel: link this device's Firebase installation to the signed-in user.
+        PushDeviceRegistrar.shared.onLoginSucceeded()
     }
 
     func refreshProfile() async throws { user = try await client.me() }
 
     func logout() async {
         if !isDemo {
+            // Unlink the device while the JWT is still valid; the server also drops tokens on withdrawal.
+            await PushDeviceRegistrar.shared.unregisterBeforeLogout()
             do { try await client.logout() }
             catch { errorMessage = error.localizedDescription }
         }
@@ -55,6 +60,7 @@ final class AppSession: ObservableObject {
     }
 
     func withdraw() async throws {
+        await PushDeviceRegistrar.shared.unregisterBeforeLogout()
         try await client.withdraw()
         user = nil; isDemo = false
     }

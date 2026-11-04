@@ -30,8 +30,12 @@
 | 채팅 읽음 / 게시물별 방 / 목록 미리보기 | Android PR #6(2026-10-27 병합): 읽음 처리 API·읽음 토픽 구독, 내 메시지에 `읽음`/`안읽음` 표시, 목록 제목은 `postTitle`, 미리보기는 `lastMessage`, 시각은 `lastMessageAt ?: createdAt` | 동일하게 구현. 방 생성 시 게시물 종류·ID를 함께 보내 게시물별 방을 만들고, 목록은 게시물 제목·마지막 메시지·기기 시간대 HH:mm을 표시 | 서버 PR #49(2026-10-27 병합) 계약. 이전 방은 `postTitle`이 null이라 `채팅방 #ID`로 표시. 채팅 시각은 UTC이므로 iOS는 기기 시간대로 변환(Android는 UTC 시각을 그대로 표시) |
 | 로그아웃 / 회원 탈퇴 | 실제 로그아웃·회원 탈퇴 API와 확인 창 | 프로필 확인 창·API 호출·로컬 자격 증명 제거 구현 | 탈퇴는 기존 서버 동작을 따르며 확인 후 호출하도록 구성 |
 | 개발 서버 설정 / 미리보기 | Android Retrofit 기본 서버 설정 | Android에 없는 서버 설정·디자인 미리보기·데모 로그인 버튼 UI 제거 | 기본 API 주소는 `http://localhost:18081`. 서비스 계층의 서버별 Keychain 구분 유지. 네트워크 실패를 예시 데이터로 대체하지 않음 |
-| 게시글 신고 / 사용자 차단 | 상세 상단 `⋮` 메뉴 → 신고 사유 5개 선택 다이얼로그 / 차단 확인 다이얼로그 → `println`만 실행하고 "신고 완료"/"차단 완료" 창 표시 | 2026-10-28 동일하게 구현(`ItemDetailView.swift`). 타인 글에서만 메뉴 표시, 사유 선택 전에는 신고하기 비활성 | Android와 똑같이 서버 호출 없음. App Store 심사(UGC 가이드라인 1.2) 전에 실제 API 연동이 필요함 — `DEPLOYMENT_KR.md` 8절 |
-| 관리자 신고 관리 | `showAdminMenu = true`로 모든 사용자에게 카드 표시, 관리 메뉴 → 신고 목록(샘플 3건) → 상세에서 반려/삭제/이용 제한을 메모리 상태로만 처리 | 2026-10-28 동일하게 구현(`AdminViews.swift`, `AdminReportStore`). 앱 재시작 시 샘플로 복원 | Android와 같은 샘플 데이터이며 서버 API·관리자 권한 없음. 제출 전 숨김 여부 결정 필요 |
+| 게시글 신고 / 사용자 차단 | 상세 상단 `⋮` 메뉴 → 신고 사유 5개 선택 다이얼로그 / 차단 확인 다이얼로그. PR #8(2026-11-04)은 API 연동을 명시했으나 `PostDetailScreen.kt`의 콜백은 아직 `println`과 완료 창만 실행 | 2026-11-04 서버 API 연결(`ItemDetailView.swift`, `APIClient.report/block`). 사유는 서버 `ReportReason` 코드로 전송, 성공 응답 뒤에만 완료 창 표시, 차단 완료 시 상세를 닫고 게시판 재조회. 실패 메시지는 다이얼로그 안에 표시 | 서버 PR #52(2026-11-02): `POST /reports`, `POST/DELETE /users/{id}/block`, `GET /users/me/blocks`. 차단한 작성자의 글은 서버가 목록·상세(404)에서 숨기고 채팅을 403으로 막음. 운영 DB에는 `deploy/sql/20261027-reports-blocks.sql` 필요 |
+| 관리자 신고 관리 | PR #8: `showAdminMenu = userViewModel.me?.role == "ADMIN"`. 신고 목록은 여전히 샘플 3건 | 2026-11-04 동일하게 `UserProfile.role == "ADMIN"`일 때만 카드 표시(`AccountViews.swift`). 샘플 화면(`AdminViews.swift`)은 유지 | 서버 `UserMeResponse`에 `role`이 없어 두 앱 모두 현재는 숨겨짐. 관리자 신고 조회·처리 API는 서버 범위 밖(PR #52 명시) |
+| 비밀번호 재설정 | PR #8: 로그인 화면 "비밀번호를 잊으셨나요?" → 이메일 → 인증번호(60초 재전송 제한) → 새 비밀번호·확인 → 로그인으로 복귀(`PasswordResetScreens.kt`, `PasswordResetViewModel.kt`) | 2026-11-04 동일 흐름 구현(`PasswordResetView.swift`, `PasswordResetRules`). 429 `Retry-After` 쿨다운, 필드별 오류(`errors` 맵), confirm 400/500/503 시 "처음부터 다시 진행" 안내 | 서버 PR #51: `POST /auth/password-reset/request|verify|confirm`, 토큰 없이 호출. 로컬 Backend는 SMTP가 없어 인증번호 메일 없음 |
+| 푸시 알림 수신 / 딥링크 | PR #7·#8: FCM 수신 → 알림 채널 표시, 같은 방·게시글 알림 갱신, 탭 시 채팅방·게시글 상세 이동, 로그아웃 상태면 로그인 뒤 이동, Android 13 알림 권한 1회 요청(`FindersFirebaseMessagingService.kt`, `FindersNotificationHelper.kt`, `NotificationTarget.kt`, `MainActivity.kt`) | 2026-11-04 구현: Firebase SDK(SPM), `FindersAppDelegate.swift`(APNs 등록·alert 표시·data 메시지 → 로컬 알림), `NotificationTarget.swift`(동일 파싱 규칙·슬롯 태그), `NotificationRouter`·`MainTabView` 딥링크(채팅 탭+방, 게시판 탭+상세, 로그인 후 이동), 메인 첫 진입 시 권한 1회 요청 | 서버 PR #53(Android data 메시지)·PR #54(iOS: 같은 data + `aps.alert` 제목·본문·기본 사운드, `apns-push-type=alert`). 실수신에는 `GoogleService-Info.plist`, 유료 팀의 Push capability·APNs 키가 필요 — `DEPLOYMENT_KR.md` 10절 |
+| 푸시 기기 등록 | PR #7·#8: `PushDeviceManager.kt`가 토큰을 저장하고 로그인 후 등록·로그아웃 전 해제. `SERVER_SYNC_ENABLED = false`, 요청 본문은 `fcmToken`(서버 계약은 `installationId`) | 2026-11-04 `PushDeviceRegistrar.swift`: FCM 등록 완료 후 받은 Firebase 설치 ID를 저장, 로그인 후 등록·로그아웃/탈퇴 전 4초 제한 해제. 서버 계약대로 `{platform:"IOS", installationId}` 전송, `serverSyncEnabled = true` | 서버 PR #54가 `IOS`를 허용. 기존 DB에는 `deploy/sql/20261104-ios-push-platform.sql` 필요. Android는 서버 계약과 필드명이 달라(fcmToken) 켜기 전에 맞춰야 함 |
+| 채팅 읽음 처리 보강 | PR #7: 화면이 보일 때만 읽음 전송, 상대가 보낸 마지막 메시지 기준, 확정 위치 이하 재전송 금지, 1초·2초 재시도 3회, 재접속 시 읽음 상태 재조회, 읽음이 된 메시지는 되돌리지 않음 | 2026-11-04 `ChatClient.swift`에 동일 규칙 적용. 화면을 벗어나면 연결을 끊으므로 가시성 조건은 연결 생명주기로 대신함 | 서버 `GET/PATCH /chat/rooms/{id}/read` 계약 그대로 |
 
 채팅 목록은 Android 원본처럼 `채팅방 #{ID}`, `참여자 {ID} · {ID}`, `채팅방을 열어 메시지를 확인하세요.`를 표시합니다. API가 제공하지 않는 상대방 이름이나 최근 메시지를 만들지 않았습니다.
 
@@ -75,6 +79,13 @@
 - Release 구성 시뮬레이터 빌드 성공. 번들의 Info.plist에 ATS 예외·로컬 네트워크 문구 없음, `ITSAppUsesNonExemptEncryption=false`, `PrivacyInfo.xcprivacy` 포함, 바이너리에 `https://finders.hyungyu.dev` 포함 확인.
 - 실기기 서명, TestFlight 업로드, App Store 심사는 이번에 수행하지 않았습니다. 절차는 `DEPLOYMENT_KR.md`.
 
+## 2026-11-04 추가 검증
+
+- 서버 `main` 7425218(PR #51~#54)로 빌드한 JAR와 `deploy/sql/20261104-ios-push-platform.sql`을 적용한 iOS 전용 Backend에서 통합 테스트 통과: IOS 푸시 기기 등록(중복 등록 포함)·해제, 신고(중복 시 첫 접수 반환, `/reports/me` 포함), 차단 시 목록·상세(404) 숨김과 해제 후 복구, 비밀번호 재설정 요청 수락·잘못된 코드 거부. 계약 테스트(알림 대상 파싱, 신고 사유 코드, 재설정 입력 규칙, 기기 등록 요청 본문, 429 `Retry-After`, 필드 오류) 통과.
+- Firebase SDK 13.x(SPM) 포함 시뮬레이터 빌드 성공(`ONLY_ACTIVE_ARCH=YES`로 패키지 아키텍처 불일치 해결). `GoogleService-Info.plist`가 없어 Firebase는 초기화되지 않으며 나머지 기능은 그대로 동작.
+- iPhone 18 Pro / iOS 27.0 Simulator: 로그인 화면 "비밀번호를 잊으셨나요?" → 이메일 → 인증번호 단계(재전송 60초 카운트다운) → 잘못된 코드에 서버 메시지 표시. 로그인 후 첫 메인 화면에서 알림 권한 요청 → 허용. `xcrun simctl push`로 보낸 서버 형식 payload(`aps.alert` + `type=CHAT`, `roomId`)가 포그라운드 배너와 알림 센터에 표시됨. `-FindersNotificationTarget CHAT:3`로 실행 시 해당 채팅방이, `COMMENT:FOUND:1`로 실행 시 습득물 상세가 바로 열림(알림 탭과 같은 경로). 상세 `⋮` → 게시글 신고(허위 정보) → 서버 접수 후 "신고 완료", `/reports/me`에 기록 확인. `⋮` → 사용자 차단 → "차단 완료" → 확인 시 상세가 닫히고 게시판에서 해당 작성자의 글이 사라짐(검증 후 API로 차단 해제).
+- 시뮬레이터 알림 배너·알림 센터 항목을 직접 탭하는 조작은 시뮬레이터 입력 지연으로 안정적으로 재현하지 못해 Debug 실행 인자로 같은 경로를 확인했다. 실기기 APNs 수신, 서버 → Firebase → 기기 발송, Android 기기와의 동시 발송은 미검증.
+
 ## 사용자 실행으로 확인할 항목
 
 실행 중인 Simulator에서 사진 선택부터 게시글 등록까지의 전체 UI 흐름, 긴 글·작은 화면·큰 글자, 키보드와 하단 버튼, 지도 드래그와 실내 층 선택, 네트워크 단절과 채팅 재접속을 추가 확인할 수 있습니다. 현재 실제 기기 서명, App Store 배포, APNs, 운영 SMTP 연결은 이번 이전 범위에 포함되지 않았습니다.
@@ -83,7 +94,8 @@
 
 - Android API: `finders-android/app/src/main/java/com/ku/lostandfound/network/`의 Auth/Signup/FoundItem/LostItem/User/Chat 서비스.
 - Android 화면: `ui/post/screen/PostWriteScreen.kt`, `PostDetailScreen.kt`, `ui/profile/screen/ProfileScreen.kt`, `ui/search/screen/SearchScreen.kt`.
-- 신고 미연동 근거: `PostDetailScreen.kt`의 신고 콜백에 `나중에 여기서 신고 API 호출` 주석 및 `println`.
+- Android 신고 콜백 현황 근거: `PostDetailScreen.kt`의 신고 콜백에 `나중에 여기서 신고 API 호출` 주석 및 `println`(2026-11-04 develop 1244a7d 기준에도 동일).
+- 알림·기기 등록 근거: `notification/` 패키지 4개 파일, `MainActivity.kt`, `network/PushDeviceApiService.kt`; 서버 `docs/push-notifications.md`, `docs/report-block.md`, `docs/android-password-reset.md`.
 - 관리자 샘플 근거: `ui/navigation/MainNavGraph.kt`의 `mutableStateOf(sampleAdminReports)` 및 `ui/admin/screen/AdminReportListScreen.kt`의 정적 목록.
 - 서버 계약: `finders-server-api/finder-app/src/main/java/com/finders/app/`의 controller, `finder-common` 요청·응답 DTO.
 - iOS: `Finders/Services/APIClient.swift`, `ChatClient.swift`, `KeychainTokenStore.swift`, `Finders/Models/FinderModels.swift`, `Finders/Views/`, `Finders/Campus/`.

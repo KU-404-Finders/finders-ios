@@ -4,13 +4,29 @@ import Combine
 enum APIError: LocalizedError {
     case invalidURL, loginRequired, invalidResponse
     case validation(String), server(String, Int), connection(String)
+    /// HTTP error whose body carries a field → message map (`errors`), e.g. password reset inputs.
+    case invalidFields(String, [String: String], Int)
+    /// HTTP 429 with the server's `Retry-After` seconds.
+    case rateLimited(String, Int)
     var errorDescription: String? {
         switch self {
         case .invalidURL: return "서버와 연결할 수 없습니다. 잠시 후 다시 시도해주세요."
         case .loginRequired: return "로그인이 필요합니다."
         case .invalidResponse: return "오류가 발생했습니다."
-        case .validation(let message), .server(let message, _), .connection(let message): return message
+        case .validation(let message), .server(let message, _), .connection(let message),
+             .invalidFields(let message, _, _), .rateLimited(let message, _): return message
         }
+    }
+    var statusCode: Int? {
+        switch self {
+        case .server(_, let status), .invalidFields(_, _, let status): return status
+        case .rateLimited: return 429
+        default: return nil
+        }
+    }
+    var fieldErrors: [String: String] {
+        if case .invalidFields(_, let fields, _) = self { return fields }
+        return [:]
     }
 }
 
@@ -113,6 +129,79 @@ final class APIClient: ObservableObject {
         clearCredentials()
     }
 
+    // MARK: Password reset (public endpoints; server docs/android-password-reset.md)
+
+    /// Accepted for registered and unregistered addresses alike; the server never reveals which.
+    func requestPasswordReset(email: String) async throws {
+        try await requestVoid("auth/password-reset/request", method: "POST", json: ["email": email], authorize: false)
+    }
+
+    /// Returns the one-time reset token (10 minutes, single use).
+    func verifyPasswordReset(email: String, authCode: String) async throws -> String {
+        let result: PasswordResetToken = try await request("auth/password-reset/verify", method: "POST",
+            json: ["email": email, "authCode": authCode], authorize: false)
+        guard let token = result.resetToken?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else {
+            throw APIError.invalidResponse
+        }
+        return token
+    }
+
+    func confirmPasswordReset(resetToken: String, newPassword: String, newPasswordConfirm: String) async throws {
+        try await requestVoid("auth/password-reset/confirm", method: "POST",
+            json: ["resetToken": resetToken, "newPassword": newPassword, "newPasswordConfirm": newPasswordConfirm], authorize: false)
+    }
+
+    // MARK: Reports and blocks (server PR #52, docs/report-block.md)
+
+    func reportReasons() async throws -> [ReportReasonOption] { try await request("reports/reasons", requiresLogin: true) }
+
+    /// Re-reporting the same post returns the first receipt; the server rejects reports on own posts (400).
+    func report(type: ItemType, id: Int64, reason: ReportReason, detail: String? = nil) async throws -> ReportReceipt {
+        struct Body: Encodable { let postType: String; let postId: Int64; let reason: String; let detail: String? }
+        let trimmed = detail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (trimmed ?? "").count <= 1000 else { throw APIError.validation("신고 내용은 1000자 이하여야 합니다.") }
+        let body = Body(postType: type.rawValue.uppercased(), postId: id, reason: reason.rawValue,
+                        detail: trimmed?.isEmpty == false ? trimmed : nil)
+        return try await request("reports", method: "POST", body: try encoder.encode(body), requiresLogin: true)
+    }
+
+    func myReports(page: Int = 0) async throws -> [ReportReceipt] {
+        try await request("reports/me", query: [.init(name: "page", value: String(page))], requiresLogin: true)
+    }
+
+    /// `userID` is the post's `userId`, never the post id. Blocking twice succeeds.
+    func block(userID: Int64) async throws -> BlockReceipt {
+        try await request("users/\(userID)/block", method: "POST", requiresLogin: true)
+    }
+
+    func unblock(userID: Int64) async throws {
+        try await requestVoid("users/\(userID)/block", method: "DELETE", requiresLogin: true)
+    }
+
+    func blockedUsers(page: Int = 0) async throws -> [BlockReceipt] {
+        try await request("users/me/blocks", query: [.init(name: "page", value: String(page))], requiresLogin: true)
+    }
+
+    // MARK: Push devices (server PR #53, docs/push-notifications.md)
+
+    /// Registers or refreshes this installation for the logged-in user. The identifier is the Firebase
+    /// installation ID, not an FCM registration token.
+    func registerPushDevice(installationID: String) async throws {
+        let id = installationID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty, id.count <= 255 else { throw APIError.validation("설치 식별자가 올바르지 않습니다.") }
+        try await requestVoid("users/me/push-devices", method: "PUT",
+            json: ["platform": PushDeviceRegistrar.platform, "installationId": id], requiresLogin: true)
+    }
+
+    /// Removes only the current user's link to the installation; repeating the call also succeeds.
+    func unregisterPushDevice(installationID: String) async throws {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        guard let encoded = installationID.trimmingCharacters(in: .whitespacesAndNewlines)
+            .addingPercentEncoding(withAllowedCharacters: allowed), !encoded.isEmpty else { throw APIError.invalidURL }
+        try await requestVoid("users/me/push-devices/\(encoded)", method: "DELETE", requiresLogin: true)
+    }
+
     func clearCredentials() {
         environmentVersion += 1
         refreshTask?.cancel(); refreshTask = nil
@@ -201,6 +290,16 @@ final class APIClient: ObservableObject {
         try await request("chat/rooms", query: [.init(name: "page", value: String(page))], requiresLogin: true)
     }
 
+    /// The server lists rooms but has no single-room endpoint; a push notification only carries the id.
+    func findRoom(id: Int64, maxPages: Int = 5) async throws -> ChatRoom? {
+        for page in 0..<max(1, maxPages) {
+            let rooms = try await rooms(page: page)
+            if let room = rooms.first(where: { $0.id == id }) { return room }
+            if rooms.isEmpty { return nil }
+        }
+        return nil
+    }
+
     /// Post-scoped room (postType "LOST"/"FOUND" + postId) or, with both nil, the legacy general room.
     /// The server rejects a request that carries only one of the two values.
     func createRoom(recipientId: Int64, postType: String? = nil, postId: Int64? = nil) async throws -> ChatRoom {
@@ -268,7 +367,7 @@ final class APIClient: ObservableObject {
             guard version == environmentVersion else { throw CancellationError() }
             return result
         } catch {
-            if version == environmentVersion, case APIError.server(_, let code) = error, [400, 401, 403].contains(code) {
+            if version == environmentVersion, let code = (error as? APIError)?.statusCode, [400, 401, 403].contains(code) {
                 clearCredentials()
                 throw APIError.loginRequired
             }
@@ -336,9 +435,13 @@ final class APIClient: ObservableObject {
             && (object?["data"] as? [String: Any])?["status"] as? String == "FAILED"
         guard (200..<300).contains(http.statusCode) || isFailedMatch else {
             if http.statusCode == 401, authorize { clearCredentials(); throw APIError.loginRequired }
-            var message = object?["message"] as? String ?? (http.statusCode == 403 ? "요청을 처리할 수 없습니다." : "요청을 처리할 수 없습니다. (HTTP \(http.statusCode))")
+            let message = object?["message"] as? String ?? (http.statusCode == 403 ? "요청을 처리할 수 없습니다." : "요청을 처리할 수 없습니다. (HTTP \(http.statusCode))")
             if let errors = object?["errors"] as? [String: String], !errors.isEmpty {
-                message = errors.sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
+                throw APIError.invalidFields(errors.sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n"), errors, http.statusCode)
+            }
+            if http.statusCode == 429 {
+                let retryAfter = Int(http.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespaces) ?? "") ?? 60
+                throw APIError.rateLimited(message, max(1, retryAfter))
             }
             throw APIError.server(message, http.statusCode)
         }

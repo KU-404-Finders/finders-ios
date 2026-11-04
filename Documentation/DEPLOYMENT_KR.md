@@ -103,8 +103,8 @@ App Store Connect → 앱 → **App Store** 탭 → 버전 1.0에서 아래를 �
 
 이 앱은 사용자가 글·사진·채팅을 올리는 **사용자 생성 콘텐츠(UGC) 앱**이라 Apple 가이드라인 1.2가 적용됩니다.
 
-1. **신고·차단이 실제로 동작해야 합니다.** 지금 iOS와 Android의 신고·차단은 Android 원본과 같이 화면만 있고 서버 API가 없습니다(완료 안내만 표시). 심사관이 눌러 보고 아무 일도 일어나지 않으면 거절 사유가 됩니다. 제출 전에 서버에 신고 접수·사용자 차단 API를 만들고 두 앱에 연결하는 것을 권합니다.
-2. **모든 사용자에게 보이는 "관리자 페이지"**는 Android와 같은 샘플 데이터 화면입니다. 심사관에게 미완성 기능으로 보일 수 있으니, 제출용 빌드에서는 숨기거나 실제 관리자 권한이 있는 계정에만 보이도록 바꾸는 것이 안전합니다. 현재는 Android와 동일하게 보이도록 유지했습니다.
+1. **신고·차단은 2026-11-04부터 실제 서버 API(PR #52)를 호출합니다.** 운영 DB에 `deploy/sql/20261027-reports-blocks.sql`이 적용되어 있어야 합니다. 심사관이 신고·차단을 눌렀을 때 완료 안내가 뜨고 차단한 작성자의 글이 사라지는지 제출 전에 운영 서버로 확인하세요.
+2. **"관리자 페이지"**는 Android와 같이 `role == "ADMIN"` 계정에만 보이도록 바꿨습니다. 서버 `/users/me`가 role을 보내지 않는 동안은 아무에게도 보이지 않으므로 심사에 노출되지 않습니다.
 3. **회원 탈퇴(가이드라인 5.1.1(v))는 화면이 있지만, 서버 버그로 글이나 댓글을 쓴 사용자는 탈퇴가 실패합니다**(`UserWithdrawalService`가 FK 제약을 처리하지 않음). 심사관이 테스트 계정으로 글을 쓴 뒤 탈퇴를 시도하면 실패합니다. 서버 수정이 먼저 필요합니다.
 4. **이용약관·개인정보 처리방침 링크**가 앱 안에도 있어야 합니다(현재 없음). 마이페이지에 링크 두 개를 추가하면 됩니다.
 5. **로그인 없이 볼 수 있는 화면이 없습니다.** 로그인 강제 자체는 허용되지만, 심사관이 쓸 테스트 계정이 반드시 있어야 합니다.
@@ -114,7 +114,30 @@ App Store Connect → 앱 → **App Store** 탭 → 버전 1.0에서 아래를 �
 - 이번에 병합된 서버 PR #49(게시물별 채팅)는 **기존 DB에 `deploy/sql/20261024-post-chat.sql`을 먼저 적용한 뒤 새 서버를 올려야** 합니다. 운영 서버(`finders.hyungyu.dev`)에 이 SQL이 적용되었는지 확인하세요. 적용 전이면 채팅방 생성이 실패합니다.
 - Release 빌드는 HTTPS만 사용하므로 운영 서버 인증서가 유효해야 합니다(2026-10-28 확인: 정상).
 - 채팅 WebSocket은 `wss://finders.hyungyu.dev/ws/chat`입니다. 서버의 `CHAT_ALLOWED_ORIGINS`는 Origin 헤더가 없는 네이티브 앱을 허용하므로 추가 설정은 없습니다.
+- 신고·차단(PR #52)은 `deploy/sql/20261027-reports-blocks.sql`, 비밀번호 재설정(PR #51)은 운영 SMTP 설정이 있어야 동작합니다. 채팅 푸시(PR #53·#54)는 `FINDERS_PUSH_ENABLED`와 Firebase 서비스 계정 키가 없으면 발송하지 않으며, iOS 기기 등록에는 `deploy/sql/20261104-ios-push-platform.sql`이 필요합니다.
 
-## 10. 이 프로젝트에 없는 것
+## 10. 푸시 알림을 실기기에서 받으려면
 
-푸시 알림(APNs), Sign in with Apple, 위젯, 앱 내 결제는 없습니다. Android PR #6이 추가한 Firebase 설정은 FCM 준비용이라 iOS에는 아직 대응하지 않았습니다. 푸시를 넣게 되면 Xcode의 Push Notifications capability, APNs 키, 서버 발송 로직이 모두 새로 필요합니다.
+앱 쪽 코드(Firebase SDK, 알림 권한, 알림 탭 → 화면 이동, 기기 등록 관리자)는 들어 있지만 실제 수신까지는 아래가 더 필요합니다. 모두 외부 계정과 서버 작업이라 이 저장소만으로는 끝나지 않습니다.
+
+1. **유료 Apple Developer Program**(연 99 USD). 무료 Personal Team은 Push Notifications capability를 쓸 수 없어 `aps-environment` 엔타이틀먼트가 있는 빌드를 서명하지 못합니다.
+2. developer.apple.com → Certificates, Identifiers & Profiles → **Keys**에서 APNs 키(.p8)를 만들고, Firebase 콘솔 → 프로젝트 설정 → Cloud Messaging → **Apple 앱 구성**에 업로드합니다.
+3. Firebase 콘솔에 iOS 앱(번들 ID `kr.ac.konkuk.finders.ios`)을 추가하고 `GoogleService-Info.plist`를 받아 `Finders/Resources/`에 둡니다.
+4. 프로젝트를 엔타이틀먼트 포함으로 다시 생성합니다. `Finders/Finders.entitlements`의 `aps-environment`는 Xcode가 App Store 아카이브에서 `production`으로 바꿉니다.
+
+```bash
+FINDERS_PUSH_ENTITLEMENTS=1 python3 Scripts/generate_project.py
+```
+
+5. 서버는 PR #54(2026-11-04)부터 `platform: IOS`를 받고 iOS에 APNs alert를 보냅니다. 기존 운영 DB에는 `deploy/sql/20261104-ios-push-platform.sql`을 먼저 적용해야 IOS 기기 행을 저장할 수 있습니다. 앱은 로그인 시 Firebase 설치 ID를 `PUT /api/v1/users/me/push-devices`로 등록하고 로그아웃·탈퇴 전에 해제합니다(`Finders/Services/PushDeviceRegistrar.swift`).
+6. 운영 서버는 `FINDERS_PUSH_ENABLED=true`와 Firebase 서비스 계정 키가 있어야 발송합니다(서버 `docs/push-notifications.md`).
+
+시뮬레이터 확인은 유료 계정 없이 가능합니다. 서버가 iOS에 보내는 형식(`aps.alert` + `type`/`roomId` data)은 그대로 표시되고 탭하면 채팅방이 열립니다. `content-available`만 있는 data 메시지도 앱이 로컬 알림으로 바꿔 표시합니다.
+
+```bash
+xcrun simctl push <SIMULATOR_UDID> kr.ac.konkuk.finders.ios payload.json
+```
+
+## 11. 이 프로젝트에 없는 것
+
+Sign in with Apple, 위젯, 앱 내 결제는 없습니다.

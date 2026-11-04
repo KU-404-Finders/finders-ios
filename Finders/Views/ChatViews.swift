@@ -172,6 +172,7 @@ private struct ChatConversationView: View {
     let room: ChatRoom
     let currentUserID: Int64?
     @StateObject private var chat: ChatClient
+    @StateObject private var keyboard = KeyboardObserver()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var draft = ""
@@ -229,10 +230,20 @@ private struct ChatConversationView: View {
                         .onChange(of: composerFocused) { _, focused in
                             if focused { proxy.scrollTo("latest-message", anchor: .bottom) }
                         }
+                        // The list shrinks as the keyboard rises; keep the newest message in view.
+                        .onChange(of: keyboard.height) { _, _ in
+                            withAnimation(keyboard.animation) { proxy.scrollTo("latest-message", anchor: .bottom) }
+                        }
                 }
             }
             composer
-        }.background(.white).foregroundStyle(ChatColors.text)
+        }
+        // Explicit keyboard avoidance: UIKit frame notifications move the composer and the message
+        // list above the keyboard on every iOS version; SwiftUI's own keyboard inset is turned off.
+        .padding(.bottom, keyboard.height)
+        .animation(keyboard.animation, value: keyboard.height)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+        .background(.white).foregroundStyle(ChatColors.text)
             .task(id: room.id) { await chat.connect(roomID: room.id) }
             .task(id: chat.isConnected) {
                 connectionSlow = false

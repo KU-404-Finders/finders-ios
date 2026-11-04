@@ -16,7 +16,9 @@ extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
 
 @main
 struct FindersApp: App {
+    @UIApplicationDelegateAdaptor(FindersAppDelegate.self) private var appDelegate
     @StateObject private var session = AppSession()
+    @Environment(\.scenePhase) private var scenePhase
     var body: some Scene {
         WindowGroup {
             ZStack {
@@ -29,14 +31,33 @@ struct FindersApp: App {
             .tint(FinderTheme.green)
             .preferredColorScheme(.light)
             .task { await session.restore() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { appDelegate.refreshInstallationID() }
+            }
+        }
+    }
+}
+
+/// Screen a notification tap opens on top of the current tab (Android MainActivity deep links).
+private enum NotificationRoute: Hashable, Identifiable {
+    case room(ChatRoom)
+    case item(FinderItem)
+    var id: String {
+        switch self {
+        case .room(let room): return "room-\(room.id)"
+        case .item(let item): return item.stableID
         }
     }
 }
 
 // MainNavGraph starts at Found; AppBottomBar has these four routes in this order.
 struct MainTabView: View {
+    @EnvironmentObject private var session: AppSession
+    @ObservedObject private var router = NotificationRouter.shared
     @State private var tab = 1
     @State private var showsSearch = false
+    @State private var route: NotificationRoute?
+    @State private var routeError: String?
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -53,8 +74,45 @@ struct MainTabView: View {
             .background(FinderTheme.canvas)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(isPresented: $showsSearch) { SearchView() }
+            .navigationDestination(item: $route) { route in
+                switch route {
+                case .room(let room): ChatRoomView(room: room)
+                case .item(let item): ItemDetailView(initialItem: item)
+                }
+            }
         }
+        // Android asks for POST_NOTIFICATIONS once when a main route is first shown.
+        .task { await FindersNotifications.requestAuthorizationOnce() }
+        // A plain Task: clearing `pending` inside a `.task(id:)` would cancel the fetch it started.
+        .onChange(of: router.pending, initial: true) { _, target in
+            guard target != nil else { return }
+            Task { await openPendingNotification() }
+        }
+        .alert("알림을 열 수 없습니다", isPresented: Binding(get: { routeError != nil }, set: { if !$0 { routeError = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: { Text(routeError ?? "") }
     }
+
+    /// Consumes the pending target once, like Android's `pendingNotificationTarget = null`, and skips
+    /// navigation when that screen is already open.
+    @MainActor private func openPendingNotification() async {
+        guard let target = router.pending, session.isAuthenticated else { return }
+        router.pending = nil
+        do {
+            switch target {
+            case .chat(let roomID):
+                if case .room(let current)? = route, current.id == roomID { return }
+                tab = 2
+                guard let room = try await session.client.findRoom(id: roomID) else { routeError = "채팅방을 찾을 수 없습니다."; return }
+                route = .room(room)
+            case .post(let postID, let postType):
+                if case .item(let current)? = route, current.id == postID, current.type == postType { return }
+                tab = postType == .lost ? 0 : 1
+                route = .item(try await session.client.item(type: postType, id: postID))
+            }
+        } catch is CancellationError {} catch { routeError = error.localizedDescription }
+    }
+
     private var bottomBar: some View {
         HStack(spacing: 0) {
             tabButton(0, "분실물", icon: "magnifyingglass", selectedIcon: "magnifyingglass")

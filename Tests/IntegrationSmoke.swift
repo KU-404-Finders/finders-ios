@@ -69,6 +69,50 @@ struct IntegrationSmoke {
         if let last = persisted.last { try await api.markRead(roomId: room.id, lastReadMessageID: last.id) }
         _ = try await api.readState(roomId: room.id)
         print("PASS: native URLSession WebSocket STOMP connect, subscription, persisted send echo and read state")
+
+        // Push devices (server PR #53/#54): IOS platform with a Firebase-style installation id.
+        let installationID = "ios-smoke-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16)
+        try await api.registerPushDevice(installationID: String(installationID))
+        try await api.registerPushDevice(installationID: String(installationID))
+        try await api.unregisterPushDevice(installationID: String(installationID))
+        try await api.unregisterPushDevice(installationID: String(installationID))
+        print("PASS: IOS push device register (idempotent) and unregister")
+
+        // Reports and blocks (server PR #52) against a post written by the other demo account.
+        let reasons = try await api.reportReasons()
+        guard reasons.map(\.code) == ReportReason.allCases.map(\.rawValue) else { throw SmokeFailure(message: "Report reasons differ from the client enum") }
+        var otherPost: FinderItem?
+        for summary in found {
+            let detail = try await api.item(type: .found, id: summary.id)
+            if let author = detail.userId, author != user.id { otherPost = detail; break }
+        }
+        guard let otherPost, let author = otherPost.userId else { throw SmokeFailure(message: "No post by another user to report") }
+        let first = try await api.report(type: .found, id: otherPost.id, reason: .other, detail: "iOS 통합 검증 신고")
+        let again = try await api.report(type: .found, id: otherPost.id, reason: .spamAdvertisement)
+        guard first.id == again.id, first.reportedUserId == author else { throw SmokeFailure(message: "Repeated report must return the first receipt") }
+        guard try await api.myReports().contains(where: { $0.id == first.id }) else { throw SmokeFailure(message: "Own report missing from /reports/me") }
+        do {
+            let block = try await api.block(userID: author)
+            guard block.blockedUserId == author else { throw SmokeFailure(message: "Block receipt mismatch") }
+            let visible = try await api.items(type: .found)
+            guard !visible.contains(where: { $0.id == otherPost.id }) else { throw SmokeFailure(message: "Blocked author's post still listed") }
+            do { _ = try await api.item(type: .found, id: otherPost.id); throw SmokeFailure(message: "Blocked author's detail still visible") }
+            catch let error as APIError where error.statusCode == 404 {}
+            guard try await api.blockedUsers().contains(where: { $0.blockedUserId == author }) else { throw SmokeFailure(message: "Block missing from /users/me/blocks") }
+            try await api.unblock(userID: author)
+        } catch {
+            try? await api.unblock(userID: author)
+            throw error
+        }
+        guard try await api.items(type: .found).contains(where: { $0.id == otherPost.id }) else { throw SmokeFailure(message: "Post not restored after unblock") }
+        print("PASS: report (idempotent, listed in /reports/me), block hides list/detail, unblock restores")
+
+        // Password reset (server PR #51): request is accepted without revealing registration; a wrong
+        // code is rejected. No mail is sent on the local stack, so the flow stops at verify.
+        try await api.requestPasswordReset(email: user.email)
+        do { _ = try await api.verifyPasswordReset(email: user.email, authCode: "000000"); throw SmokeFailure(message: "Wrong reset code accepted") }
+        catch let error as APIError where error.statusCode == 400 {}
+        print("PASS: password reset request accepted and wrong code rejected")
         print("PASS: local Docker integration; temporary posts/comments removed")
     }
 }

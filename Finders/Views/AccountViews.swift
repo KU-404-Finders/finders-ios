@@ -30,6 +30,7 @@ struct WelcomeView: View {
     @State private var busy = false
     @State private var error: String?
     @State private var showsSignup = false
+    @State private var showsPasswordReset = false
     @FocusState private var focused: Field?
     private enum Field { case email, password }
     private var canLogin: Bool { !emailPrefix.trimmed.isEmpty && !password.trimmed.isEmpty && !busy }
@@ -90,10 +91,16 @@ struct WelcomeView: View {
                         Button("회원가입") { showsSignup = true }
                             .font(accountFont(12, "Bold")).foregroundStyle(AccountColors.loginGreen)
                     }
+                    Spacer().frame(height: 16)
+                    // Android LoginScreen: "비밀번호를 잊으셨나요?" opens the email-code-password reset flow.
+                    Button("비밀번호를 잊으셨나요?") { showsPasswordReset = true }
+                        .font(accountFont(12, "Bold")).foregroundStyle(AccountColors.loginGreen)
+                        .frame(minHeight: 32)
                 }.padding(.horizontal, 24).padding(.bottom, 20).disabled(busy)
             }.background(.white).foregroundStyle(.black).scrollDismissesKeyboard(.interactively)
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(isPresented: $showsSignup) { AndroidSignupView() }
+                .navigationDestination(isPresented: $showsPasswordReset) { PasswordResetView() }
                 .onChange(of: emailPrefix) { _, value in
                     if value.contains("@") { emailPrefix = String(value.prefix(while: { $0 != "@" })) }
                     error = nil; session.errorMessage = nil
@@ -325,18 +332,20 @@ struct ProfileView: View {
                         }.tint(AccountColors.green).padding(.horizontal, 16).padding(.vertical, 8)
                     }.padding(.vertical, 16).background(.white, in: RoundedRectangle(cornerRadius: 10))
                         .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
-                    // Android MainNavGraph passes showAdminMenu = true for every user and opens the
-                    // sample-data admin screens; there is no server role or report API behind them.
-                    NavigationLink { AdminDashboardView() } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("관리자 페이지").font(accountFont(16, "Bold")).foregroundStyle(Color(white: 34 / 255))
-                                Text("신고, 사용자 및 게시글을 관리합니다.").font(accountFont(12)).foregroundStyle(Color(white: 136 / 255))
-                            }.frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(AccountColors.green)
-                        }.padding(18).background(.white, in: RoundedRectangle(cornerRadius: 10))
-                            .shadow(color: .black.opacity(0.06), radius: 1, y: 1).contentShape(RoundedRectangle(cornerRadius: 10))
-                    }.buttonStyle(.plain)
+                    // Android MainNavGraph: showAdminMenu = userViewModel.me?.role == "ADMIN". The server's
+                    // /users/me carries no role yet, so the sample-data admin screens stay hidden for now.
+                    if session.user?.isAdmin == true {
+                        NavigationLink { AdminDashboardView() } label: {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text("관리자 페이지").font(accountFont(16, "Bold")).foregroundStyle(Color(white: 34 / 255))
+                                    Text("신고, 사용자 및 게시글을 관리합니다.").font(accountFont(12)).foregroundStyle(Color(white: 136 / 255))
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                                Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(AccountColors.green)
+                            }.padding(18).background(.white, in: RoundedRectangle(cornerRadius: 10))
+                                .shadow(color: .black.opacity(0.06), radius: 1, y: 1).contentShape(RoundedRectangle(cornerRadius: 10))
+                        }.buttonStyle(.plain)
+                    }
                     if let error { Text(error).font(accountFont(13)).foregroundStyle(Color(red: 179 / 255, green: 38 / 255, blue: 30 / 255)) }
                     VStack(spacing: 0) {
                         Spacer().frame(height: 58)

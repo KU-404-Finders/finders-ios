@@ -23,13 +23,13 @@ struct ItemDetailView: View {
     @State private var showDelete = false
     @State private var showReturn = false
     @State private var chatRoom: ChatRoom?
-    // Android PostDetailScreen: report/block dialogs exist without a server API; the completion
-    // dialogs are shown after a local callback only ("나중에 여기서 신고 API 호출").
+    // Android PostDetailScreen dialogs backed by the server report/block API (server PR #52):
+    // the completion dialog appears only after the request succeeds.
     @State private var moderationDialog: ModerationDialog?
-    @State private var selectedReportReason: String?
+    @State private var selectedReportReason: ReportReason?
+    @State private var moderationError: String?
     @AppStorage("showMatchScores") private var showMatchScores = false
     private enum ModerationDialog { case report, block, reportDone, blockDone }
-    private static let reportReasons = ["스팸 또는 광고성 게시글", "부적절한 내용", "허위 정보", "분실물/습득물과 관련 없는 게시글", "기타"]
 
     init(initialItem: FinderItem) {
         self.initialItem = initialItem
@@ -106,11 +106,11 @@ struct ItemDetailView: View {
                              tint: chatDisabled ? Color(white: 0.75) : DetailColor.green,
                              fill: chatDisabled ? Color(white: 0.95) : DetailColor.lightGreen) { Task { await startChat() } }
                 .disabled(chatDisabled)
-            if !isMine {
+            if !isMine && !session.isDemo {
                 // Android BackTitleBar overflow menu: shown only for posts by other users.
                 Menu {
-                    Button("게시글 신고") { selectedReportReason = nil; moderationDialog = .report }
-                    Button("사용자 차단", role: .destructive) { moderationDialog = .block }
+                    Button("게시글 신고") { selectedReportReason = nil; moderationError = nil; moderationDialog = .report }
+                    Button("사용자 차단", role: .destructive) { moderationError = nil; moderationDialog = .block }
                 } label: {
                     Image(systemName: "ellipsis").font(.system(size: 20, weight: .semibold)).foregroundStyle(Color(white: 51 / 255))
                         .frame(width: 44, height: 44).contentShape(Circle())
@@ -125,42 +125,46 @@ struct ItemDetailView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("신고 사유를 선택해주세요.").finderFont(14).foregroundStyle(Color(white: 102 / 255)).padding(.top, 14)
                     Spacer().frame(height: 16)
-                    ForEach(Self.reportReasons, id: \.self) { reason in
-                        Button { selectedReportReason = reason } label: {
+                    ForEach(ReportReason.allCases) { reason in
+                        Button { selectedReportReason = reason; moderationError = nil } label: {
                             HStack(spacing: 12) {
                                 ZStack {
                                     Circle().fill(selectedReportReason == reason ? DetailColor.green : Color(white: 225 / 255))
                                     if selectedReportReason == reason { Text("✓").finderFont(12, .bold).foregroundStyle(.white) }
                                 }.frame(width: 20, height: 20)
-                                Text(reason).finderFont(14).foregroundStyle(Color(white: 51 / 255))
+                                Text(reason.label).finderFont(14).foregroundStyle(Color(white: 51 / 255))
                                 Spacer(minLength: 0)
                             }.padding(.vertical, 11).contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityAddTraits(selectedReportReason == reason ? .isSelected : [])
+                    }
+                    if let moderationError {
+                        Text(moderationError).finderFont(12).foregroundStyle(DetailColor.error).lineSpacing(4).padding(.top, 8)
                     }
                 }
             } actions: {
                 HStack(spacing: 8) {
                     Spacer()
-                    Button("취소") { moderationDialog = nil }.foregroundStyle(DetailColor.gray).padding(.horizontal, 12).frame(height: 40)
-                    Button("신고하기") {
-                        guard selectedReportReason != nil else { return }
-                        moderationDialog = .reportDone
-                    }.fontWeight(.bold).foregroundStyle(selectedReportReason == nil ? DetailColor.gray : DetailColor.green)
-                        .padding(.horizontal, 12).frame(height: 40).disabled(selectedReportReason == nil)
+                    Button("취소") { moderationDialog = nil }.foregroundStyle(DetailColor.gray).padding(.horizontal, 12).frame(height: 40).disabled(busy)
+                    Button(busy ? "신고 중..." : "신고하기") { Task { await submitReport() } }
+                        .fontWeight(.bold).foregroundStyle(selectedReportReason == nil ? DetailColor.gray : DetailColor.green)
+                        .padding(.horizontal, 12).frame(height: 40).disabled(selectedReportReason == nil || busy)
                 }.finderFont(14).buttonStyle(.plain)
             }
         case .block:
             AndroidAlertCard(title: "사용자를 차단하시겠습니까?", titleSize: 18) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("\(item.userName?.isEmpty == false ? item.userName! : "익명") 님을 차단합니다.").finderFont(14).foregroundStyle(Color(white: 68 / 255))
-                    Text("차단한 사용자의 게시글과 메시지가 제한될 수 있습니다.").finderFont(13).foregroundStyle(DetailColor.gray).lineSpacing(6)
+                    Text("차단한 사용자의 게시글은 목록에서 사라지고 서로 채팅할 수 없게 됩니다.").finderFont(13).foregroundStyle(DetailColor.gray).lineSpacing(6)
+                    if let moderationError {
+                        Text(moderationError).finderFont(12).foregroundStyle(DetailColor.error).lineSpacing(4).padding(.top, 4)
+                    }
                 }.padding(.top, 14)
             } actions: {
                 HStack(spacing: 8) {
                     Spacer()
-                    Button("취소") { moderationDialog = nil }.foregroundStyle(DetailColor.gray).padding(.horizontal, 12).frame(height: 40)
-                    Button("차단하기") { moderationDialog = .blockDone }.fontWeight(.bold).foregroundStyle(DetailColor.error)
-                        .padding(.horizontal, 12).frame(height: 40)
+                    Button("취소") { moderationDialog = nil }.foregroundStyle(DetailColor.gray).padding(.horizontal, 12).frame(height: 40).disabled(busy)
+                    Button(busy ? "차단 중..." : "차단하기") { Task { await blockAuthor() } }.fontWeight(.bold).foregroundStyle(DetailColor.error)
+                        .padding(.horizontal, 12).frame(height: 40).disabled(busy)
                 }.finderFont(14).buttonStyle(.plain)
             }
         case .reportDone, .blockDone:
@@ -168,7 +172,11 @@ struct ItemDetailView: View {
                              message: kind == .reportDone ? "신고가 정상적으로 접수되었습니다." : "사용자가 차단되었습니다.", titleSize: 18) {
                 HStack {
                     Spacer()
-                    Button("확인") { moderationDialog = nil }.foregroundStyle(DetailColor.green).padding(.horizontal, 12).frame(height: 40)
+                    Button("확인") {
+                        moderationDialog = nil
+                        // The blocked author's posts are now hidden by the server (404 on this detail).
+                        if kind == .blockDone { NotificationCenter.default.post(name: .findersModerationChanged, object: nil); dismiss() }
+                    }.foregroundStyle(DetailColor.green).padding(.horizontal, 12).frame(height: 40)
                 }.finderFont(14).buttonStyle(.plain)
             }
         }
@@ -406,6 +414,21 @@ struct ItemDetailView: View {
         do { try await session.client.deleteItem(type: item.type, id: item.id); dismiss() }
         catch { self.error = detailRequestError(error) }
     }
+    /// POST /api/v1/reports; the same post reported twice returns the first receipt.
+    @MainActor private func submitReport() async {
+        guard let reason = selectedReportReason, !busy, !session.isDemo else { return }
+        busy = true; moderationError = nil; defer { busy = false }
+        do { _ = try await session.client.report(type: item.type, id: item.id, reason: reason); moderationDialog = .reportDone }
+        catch is CancellationError {} catch { moderationError = detailRequestError(error) }
+    }
+    /// POST /api/v1/users/{userId}/block with the post's author id, never the post id.
+    @MainActor private func blockAuthor() async {
+        guard !busy, !session.isDemo else { return }
+        guard let userID = item.userId else { moderationError = "작성자 정보를 확인할 수 없습니다."; return }
+        busy = true; moderationError = nil; defer { busy = false }
+        do { _ = try await session.client.block(userID: userID); moderationDialog = .blockDone }
+        catch is CancellationError {} catch { moderationError = detailRequestError(error) }
+    }
     @MainActor private func markReturned() async {
         busy = true; defer { busy = false }
         do { item = try await session.client.markReturned(type: item.type, id: item.id) }
@@ -460,8 +483,9 @@ private enum DetailColor {
 private func detailRequestError(_ error: Error) -> String {
     if let apiError = error as? APIError {
         switch apiError {
-        case .server(let message, let status):
+        case .server(let message, let status), .invalidFields(let message, _, let status):
             return status >= 500 ? "서버 오류가 발생했습니다. (HTTP \(status))" : "\(message) (HTTP \(status))"
+        case .rateLimited(let message, _): return message
         case .loginRequired: return "로그인이 필요합니다."
         case .connection: return "서버와 연결할 수 없습니다. 잠시 후 다시 시도해주세요."
         default: return "요청을 처리할 수 없습니다."

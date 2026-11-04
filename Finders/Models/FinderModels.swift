@@ -205,6 +205,9 @@ struct UserProfile: Codable, Identifiable, Hashable {
     let name: String
     let foundItemCount: Int
     let lostItemCount: Int
+    /// Android UserModels adds `role`; the server's UserMeResponse does not send it yet, so it stays nil.
+    var role: String? = nil
+    var isAdmin: Bool { role?.uppercased() == "ADMIN" }
 }
 
 struct ItemComment: Codable, Identifiable, Hashable {

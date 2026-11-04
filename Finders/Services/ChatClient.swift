@@ -24,6 +24,12 @@ final class ChatClient: ObservableObject {
     private var reconnectAttempt = 0
     private var activeToken = ""
     private var pendingSend: (content: String, afterID: Int64, continuation: CheckedContinuation<Void, Error>)?
+    // Read tracking (Android ChatViewModel): the partner's last-read cursor marks my messages read,
+    // my confirmed cursor stops repeated PATCH /read calls, and one request runs at a time.
+    private var lastReadByUser: [Int64: Int64] = [:]
+    private var confirmedReadMessageID: Int64 = 0
+    private var markingMessageID: Int64?
+    private var readTask: Task<Void, Never>?
 
     init(api: APIClient) { self.api = api }
 
@@ -97,6 +103,8 @@ final class ChatClient: ObservableObject {
         connectionTimeout?.cancel(); connectionTimeout = nil
         socket?.cancel(with: .normalClosure, reason: nil); socket = nil
         finishSend(.failure(CancellationError()))
+        readTask?.cancel(); readTask = nil; markingMessageID = nil
+        lastReadByUser = [:]; confirmedReadMessageID = 0
         roomID = nil; localUserID = nil; activeToken = ""
         parser = STOMPParser(); isConnected = false; isLoading = false; isSending = false; reconnectAttempt = 0
     }
@@ -159,10 +167,16 @@ final class ChatClient: ObservableObject {
             Task { [weak self] in
                 guard let self else { return }
                 do {
+                    async let state = self.api.readState(roomId: roomID)
                     let latest = try await self.api.messages(roomId: roomID)
                     guard self.sessionID == generation else { return }
                     self.merge(latest)
-                    await self.markVisibleRead(roomID: roomID, generation: generation)
+                    if let state = try? await state, self.sessionID == generation {
+                        // Android refreshReadState: cursors missed while disconnected.
+                        if let cursor = state.creatorLastReadMessageId { self.applyReadCursor(readerID: state.creatorId, lastReadMessageID: cursor) }
+                        if let cursor = state.recipientLastReadMessageId { self.applyReadCursor(readerID: state.recipientId, lastReadMessageID: cursor) }
+                    }
+                    self.markVisibleRead(roomID: roomID, generation: generation)
                 } catch { if self.sessionID == generation { self.errorMessage = error.localizedDescription } }
             }
         case "MESSAGE":
@@ -174,14 +188,10 @@ final class ChatClient: ObservableObject {
                 if let pending = pendingSend, message.senderId == localUserID, message.id > pending.afterID, message.content == pending.content {
                     finishSend(.success(()))
                 }
-                Task { [weak self] in await self?.markVisibleRead(roomID: roomID, generation: generation) }
+                markVisibleRead(roomID: roomID, generation: generation)
             } else if destination == "/topic/chat/rooms/\(roomID)/read" {
                 let receipt = try JSONDecoder().decode(ChatReadReceipt.self, from: frame.body)
-                if receipt.readerId != localUserID {
-                    for index in messages.indices where messages[index].senderId == localUserID && messages[index].id <= receipt.lastReadMessageId {
-                        messages[index].unreadCount = 0
-                    }
-                }
+                applyReadCursor(readerID: receipt.readerId, lastReadMessageID: receipt.lastReadMessageId)
             } else if destination.contains("chat-errors") {
                 let envelope = try? JSONDecoder().decode(APIEnvelope<String>.self, from: frame.body)
                 let message = envelope?.message ?? "메시지 전송 요청에 실패했습니다."
@@ -194,16 +204,53 @@ final class ChatClient: ObservableObject {
         }
     }
 
+    /// Android mergeMessages: a message once shown as read never flips back to unread, and a
+    /// cursor received before the message itself still applies.
     private func merge(_ incoming: [ChatMessage]) {
         var byID = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
-        incoming.forEach { byID[$0.id] = $0 }
+        for var message in incoming {
+            let readByOther = lastReadByUser.contains { readerID, lastRead in readerID != message.senderId && message.id <= lastRead }
+            if readByOther || byID[message.id]?.unreadCount == 0 { message.unreadCount = 0 }
+            byID[message.id] = message
+        }
         messages = byID.values.sorted { $0.id < $1.id }
     }
 
-    private func markVisibleRead(roomID: Int64, generation: UUID) async {
-        guard sessionID == generation, let lastID = messages.last?.id else { return }
-        do { try await api.markRead(roomId: roomID, lastReadMessageID: lastID) }
-        catch { /* A read-receipt failure must never discard a received message. */ }
+    private func applyReadCursor(readerID: Int64, lastReadMessageID: Int64) {
+        lastReadByUser[readerID] = max(lastReadByUser[readerID] ?? 0, lastReadMessageID)
+        if readerID == localUserID {
+            confirmedReadMessageID = max(confirmedReadMessageID, lastReadMessageID)
+            return
+        }
+        for index in messages.indices where messages[index].senderId != readerID && messages[index].id <= lastReadMessageID {
+            messages[index].unreadCount = 0
+        }
+    }
+
+    /// Android markVisibleMessagesRead: only messages from the partner count, nothing at or below the
+    /// confirmed cursor is re-sent, one request at a time, three attempts with 1 s / 2 s backoff.
+    /// The view disconnects when it leaves the screen, so a running request stops with the session.
+    private func markVisibleRead(roomID: Int64, generation: UUID) {
+        guard sessionID == generation, let userID = localUserID,
+              let latestID = messages.last(where: { $0.senderId != userID })?.id,
+              latestID > confirmedReadMessageID else { return }
+        if markingMessageID == latestID, let readTask, !readTask.isCancelled { return }
+        readTask?.cancel()
+        markingMessageID = latestID
+        readTask = Task { [weak self] in
+            defer { if let self, self.markingMessageID == latestID { self.markingMessageID = nil } }
+            for attempt in 0..<3 {
+                guard let self, self.sessionID == generation, !Task.isCancelled else { return }
+                do {
+                    let receipt = try await self.api.markRead(roomId: roomID, lastReadMessageID: latestID)
+                    guard self.sessionID == generation else { return }
+                    self.applyReadCursor(readerID: receipt.readerId, lastReadMessageID: receipt.lastReadMessageId)
+                    return
+                } catch is CancellationError { return }
+                catch { /* A read-receipt failure must never discard a received message. */ }
+                if attempt < 2 { try? await Task.sleep(nanoseconds: UInt64(1_000_000_000) << UInt64(attempt)) }
+            }
+        }
     }
 
     private func startHeartbeat(generation: UUID) {
