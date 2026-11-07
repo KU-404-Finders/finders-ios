@@ -82,7 +82,9 @@ final class FindersAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         #if canImport(FirebaseMessaging)
         if firebaseConfigured { Messaging.messaging().appDidReceiveMessage(userInfo) }
         #endif
-        return await FindersNotifications.showDataMessage(userInfo) ? .newData : .noData
+        guard await FindersNotifications.showDataMessage(userInfo) else { return .noData }
+        ChatUnreadStore.shared.notificationArrived()
+        return .newData
     }
 
     // MARK: UNUserNotificationCenterDelegate (called off the main actor; state is read on it)
@@ -91,7 +93,10 @@ final class FindersAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         // Android skips display while logged out; iOS can only do that in the foreground.
         let loggedIn = await MainActor.run { PushDeviceRegistrar.shared.isLoggedIn }
-        return loggedIn ? [.banner, .list, .sound] : []
+        guard loggedIn else { return [] }
+        // The banner alone would leave the chat tab and icon badges stale until the next foreground return.
+        await MainActor.run { ChatUnreadStore.shared.notificationArrived() }
+        return [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {

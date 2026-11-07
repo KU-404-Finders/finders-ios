@@ -12,6 +12,10 @@ enum FinderTheme {
     static let orange = Color(hex: 0xB3261E)
     static let textGray = Color(hex: 0x8A8A8A)
     static let danger = Color(hex: 0xFF5D7A)
+    /// Found posts: blue text on a sky-blue field (badge and chat avatar). Lost posts keep the pink pair.
+    static let blue = Color(hex: 0x1565C0)
+    static let sky = Color(hex: 0xE3F2FD)
+    static let pink = Color(hex: 0xFFECEF)
     static let categories = ["전체", "전자기기", "지갑/카드", "의류/패션잡화", "가방/파우치", "책/문구/서류", "텀블러/컵", "우산", "열쇠/키링", "기타"]
 }
 
@@ -115,9 +119,9 @@ struct PostTypeBadge: View {
     let type: ItemType
     var body: some View {
         Text(type == .found ? "습득" : "분실").finderFont(11, .bold)
-            .foregroundStyle(type == .found ? FinderTheme.green : FinderTheme.danger)
+            .foregroundStyle(type == .found ? FinderTheme.blue : FinderTheme.danger)
             .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(type == .found ? FinderTheme.mint : Color(hex: 0xFFECEF), in: RoundedRectangle(cornerRadius: 5))
+            .background(type == .found ? FinderTheme.sky : FinderTheme.pink, in: RoundedRectangle(cornerRadius: 5))
     }
 }
 
@@ -216,18 +220,24 @@ struct AndroidBackBar: View {
 }
 
 /// Circular avatar with a brand gradient and a symbol, used for chat rooms and comments.
+/// `fill`/`symbolColor` replace the gradient with a flat pair (post-type chat avatars).
 struct FinderAvatar: View {
     let systemName: String
     var diameter: CGFloat = 52
     var muted = false
+    var fill: Color? = nil
+    var symbolColor: Color? = nil
     var body: some View {
         ZStack {
-            Circle().fill(muted
-                ? AnyShapeStyle(Color(hex: 0xECEFEC))
-                : AnyShapeStyle(LinearGradient(colors: [Color(hex: 0x2E8A3C), FinderTheme.green], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            Circle().fill(background)
             Image(systemName: systemName).font(.system(size: diameter * 0.42, weight: .semibold))
-                .foregroundStyle(muted ? FinderTheme.textGray : .white)
+                .foregroundStyle(symbolColor ?? (muted ? FinderTheme.textGray : .white))
         }.frame(width: diameter, height: diameter).accessibilityHidden(true)
+    }
+    private var background: AnyShapeStyle {
+        if let fill { return AnyShapeStyle(fill) }
+        if muted { return AnyShapeStyle(Color(hex: 0xECEFEC)) }
+        return AnyShapeStyle(LinearGradient(colors: [Color(hex: 0x2E8A3C), FinderTheme.green], startPoint: .topLeading, endPoint: .bottomTrailing))
     }
 }
 

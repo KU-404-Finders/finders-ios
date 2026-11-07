@@ -66,6 +66,15 @@ private extension ChatRoom {
     var typeLabel: String? {
         switch postType { case "FOUND": return "습득물"; case "LOST": return "분실물"; default: return nil }
     }
+    /// Found: blue check on sky blue. Lost: pink magnifier on pink. Legacy pair rooms keep the muted gray.
+    var avatarFill: Color? {
+        switch postType { case "FOUND": return FinderTheme.sky; case "LOST": return FinderTheme.pink; default: return nil }
+    }
+    var avatarSymbolColor: Color? {
+        switch postType { case "FOUND": return FinderTheme.blue; case "LOST": return FinderTheme.danger; default: return nil }
+    }
+    var typeLabelColor: Color { postType == "FOUND" ? FinderTheme.blue : FinderTheme.danger }
+    var typeLabelFill: Color { postType == "FOUND" ? FinderTheme.sky : FinderTheme.pink }
     var roomSubtitle: String {
         let kind: String
         switch postType { case "FOUND": kind = "습득물 게시글 채팅"; case "LOST": kind = "분실물 게시글 채팅"; default: kind = "1:1 채팅" }
@@ -92,6 +101,7 @@ struct ChatListView: View {
     var onBack: (() -> Void)? = nil
     @EnvironmentObject private var session: AppSession
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var unread = ChatUnreadStore.shared
     @State private var rooms: [ChatRoom] = []
     @State private var loading = true
     @State private var error: String?
@@ -126,11 +136,13 @@ struct ChatListView: View {
             .task { await load(reset: true) }
             // Coming back from a room: its messages are now read, so refresh titles, previews, and badges.
             .onAppear { if !rooms.isEmpty && !loading { Task { await load(reset: true) } } }
+            // A chat push arrived while this list is open: show the new preview and count right away.
+            .onChange(of: unread.arrivals) { _, _ in Task { await load(reset: true) } }
     }
 
     private func roomRow(_ room: ChatRoom) -> some View {
         HStack(alignment: .center, spacing: 14) {
-            FinderAvatar(systemName: room.symbolName, diameter: 54, muted: room.postType == nil)
+            FinderAvatar(systemName: room.symbolName, diameter: 54, muted: room.postType == nil, fill: room.avatarFill, symbolColor: room.avatarSymbolColor)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(room.displayTitle).font(chatFont(15, "Bold")).foregroundStyle(ChatColors.text).lineLimit(1)
@@ -139,8 +151,8 @@ struct ChatListView: View {
                 }
                 HStack(spacing: 6) {
                     if let label = room.typeLabel {
-                        Text(label).font(chatFont(10, "Bold")).foregroundStyle(ChatColors.green)
-                            .padding(.horizontal, 6).padding(.vertical, 3).background(ChatColors.mint, in: Capsule())
+                        Text(label).font(chatFont(10, "Bold")).foregroundStyle(room.typeLabelColor)
+                            .padding(.horizontal, 6).padding(.vertical, 3).background(room.typeLabelFill, in: Capsule())
                     }
                     if let partnerName = room.partnerName, partnerName != room.displayTitle {
                         Text(partnerName).font(chatFont(12, "SemiBold")).foregroundStyle(Color(hex: 0x6B6B6B)).lineLimit(1).layoutPriority(1)
@@ -214,14 +226,14 @@ private struct ChatConversationView: View {
     var body: some View {
         VStack(spacing: 0) {
             FinderNavBar(title: room.displayTitle, subtitle: room.roomSubtitle, onBack: { dismiss() }) {
-                FinderAvatar(systemName: room.symbolName, diameter: 36, muted: room.postType == nil).padding(.trailing, 8)
+                FinderAvatar(systemName: room.symbolName, diameter: 36, muted: room.postType == nil, fill: room.avatarFill, symbolColor: room.avatarSymbolColor).padding(.trailing, 8)
             }
             if showsConnectionBanner { connectionBanner }
             if chat.isLoading && chat.messages.isEmpty {
                 ProgressView().tint(ChatColors.green).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if chat.messages.isEmpty {
                 VStack(spacing: 12) {
-                    FinderAvatar(systemName: room.symbolName, diameter: 64, muted: room.postType == nil)
+                    FinderAvatar(systemName: room.symbolName, diameter: 64, muted: room.postType == nil, fill: room.avatarFill, symbolColor: room.avatarSymbolColor)
                     Text(room.displayTitle).font(chatFont(16, "Bold")).foregroundStyle(ChatColors.text).multilineTextAlignment(.center)
                     Text("첫 메시지를 보내 대화를 시작해보세요.").font(chatFont(13)).foregroundStyle(ChatColors.gray)
                     if let sendError { Text(sendError).font(chatFont(12)).foregroundStyle(ChatColors.error).padding(.top, 4) }

@@ -459,9 +459,9 @@ private struct DetailTypeBadge: View {
     let type: ItemType
     var body: some View {
         Text(type == .found ? "습득" : "분실").finderFont(11, .bold)
-            .foregroundStyle(type == .found ? DetailColor.green : Color(red: 1, green: 93 / 255, blue: 122 / 255))
+            .foregroundStyle(type == .found ? FinderTheme.blue : Color(red: 1, green: 93 / 255, blue: 122 / 255))
             .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(type == .found ? DetailColor.lightGreen : Color(red: 1, green: 236 / 255, blue: 239 / 255), in: RoundedRectangle(cornerRadius: 5))
+            .background(type == .found ? FinderTheme.sky : Color(red: 1, green: 236 / 255, blue: 239 / 255), in: RoundedRectangle(cornerRadius: 5))
     }
 }
 private struct DetailStatusBadge: View {
