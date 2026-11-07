@@ -2,9 +2,10 @@
 """Deterministic, dependency-free Xcode project generator. Run after adding files.
 
 Environment switches:
-  FINDERS_PUSH_ENTITLEMENTS=1  sign with Finders/Finders.entitlements (aps-environment). Needs a paid
-                               Apple Developer team with the Push Notifications capability; a free
-                               Personal Team cannot build with it (Documentation/DEPLOYMENT_KR.md).
+  FINDERS_PUSH_ENTITLEMENTS=0  build without Finders/Finders.entitlements (aps-environment). The default
+                               signs with it, which needs a paid Apple Developer team whose App ID has
+                               the Push Notifications capability; a free Personal Team must set 0
+                               (Documentation/DEPLOYMENT_KR.md).
 """
 from pathlib import Path
 import hashlib
@@ -71,7 +72,7 @@ obj('main', f'isa = PBXGroup; children = ({",".join(refs + [uid("products")])});
 obj('sources', f'isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ({",".join(sources)}); runOnlyForDeploymentPostprocessing = 0;')
 obj('resources', f'isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ({",".join(bundles)}); runOnlyForDeploymentPostprocessing = 0;')
 obj('frameworks', f'isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = ({",".join(frameworks)}); runOnlyForDeploymentPostprocessing = 0;')
-entitlements = 'CODE_SIGN_ENTITLEMENTS = Finders/Finders.entitlements; ' if os.environ.get('FINDERS_PUSH_ENTITLEMENTS') == '1' else ''
+entitlements = '' if os.environ.get('FINDERS_PUSH_ENTITLEMENTS') == '0' else 'CODE_SIGN_ENTITLEMENTS = Finders/Finders.entitlements; '
 for config in ['Debug', 'Release']:
     common = 'CLANG_ENABLE_MODULES = YES; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; SWIFT_STRICT_CONCURRENCY = targeted;'
     # ONLY_ACTIVE_ARCH keeps Debug on the simulator's own architecture; Swift packages are built that way too.
@@ -79,7 +80,7 @@ for config in ['Debug', 'Release']:
     obj('project:' + config, f'isa = XCBuildConfiguration; name = {config}; buildSettings = {{{common} {debug}}};')
     # Debug keeps the localhost ATS exception for Backend/; Release ships a plist without it.
     plist = 'Finders/Info.plist' if config == 'Debug' else 'Finders/Info-Release.plist'
-    obj('target:' + config, f'isa = XCBuildConfiguration; name = {config}; buildSettings = {{ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; {entitlements}CURRENT_PROJECT_VERSION = {BUILD_NUMBER}; MARKETING_VERSION = {MARKETING_VERSION}; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = {plist}; PRODUCT_BUNDLE_IDENTIFIER = kr.ac.konkuk.finders.ios; PRODUCT_NAME = "$(TARGET_NAME)"; TARGETED_DEVICE_FAMILY = "1,2"; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_EMIT_LOC_STRINGS = YES; }};')
+    obj('target:' + config, f'isa = XCBuildConfiguration; name = {config}; buildSettings = {{ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; {entitlements}CURRENT_PROJECT_VERSION = {BUILD_NUMBER}; MARKETING_VERSION = {MARKETING_VERSION}; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = {plist}; PRODUCT_BUNDLE_IDENTIFIER = kr.ac.konkuk.finders.app; PRODUCT_NAME = "$(TARGET_NAME)"; TARGETED_DEVICE_FAMILY = "1,2"; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_EMIT_LOC_STRINGS = YES; }};')
 for scope in ['project', 'target']:
     obj(scope + ':configs', f'isa = XCConfigurationList; buildConfigurations = ({uid(scope + ":Debug")},{uid(scope + ":Release")}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
 product_dependencies = ','.join(uid('product:' + product) for product in FIREBASE_PRODUCTS)

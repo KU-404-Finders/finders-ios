@@ -54,8 +54,8 @@ cd finders-ios/Backend
 - 신고·차단은 서버 PR #52(2026-11-02)의 실제 API를 호출합니다. 게시글 상세 더보기 메뉴에서 신고 사유 5가지(`POST /api/v1/reports`)와 작성자 차단(`POST /api/v1/users/{userId}/block`)을 보내고, 성공 응답 뒤에만 완료 안내를 띄웁니다. 차단 후에는 서버가 그 작성자의 글을 목록·상세에서 숨기고 채팅을 막으므로 상세 화면을 닫고 게시판을 다시 불러옵니다. 관리자 페이지는 Android(PR #8)와 같이 `role == "ADMIN"`인 계정에만 보이는데, 서버 `/users/me`가 아직 role을 주지 않아 지금은 누구에게도 보이지 않습니다.
 - 비밀번호 재설정은 서버 PR #51·Android PR #8 흐름 그대로입니다. 로그인 화면의 "비밀번호를 잊으셨나요?" → 학교 이메일 → 인증번호(60초 재전송 제한, 429 `Retry-After` 반영) → 새 비밀번호(영문+숫자 6~72자) 순서이며 세 요청 모두 로그인 토큰 없이 보냅니다. 로컬 Backend는 SMTP가 없어 인증번호 메일은 오지 않으므로 화면 흐름과 입력 검증까지만 확인할 수 있습니다.
 - 푸시 알림은 Android PR #7·#8과 같은 구조로 넣었습니다. Firebase SDK(SPM, `FirebaseMessaging`·`FirebaseInstallations`)를 연결하고, 메인 화면 첫 진입 때 알림 권한을 한 번 요청하며, 알림을 누르면 `type`/`roomId`/`postType`/`postId`로 채팅방 또는 게시글 상세를 엽니다(로그아웃 상태면 로그인 뒤 이동). 같은 채팅방·게시글 알림은 새 알림이 이전 것을 대체합니다. 서버 기기 등록(`PUT /api/v1/users/me/push-devices`, `{"platform":"IOS","installationId":FID}`)은 서버 PR #54(2026-11-04)가 IOS를 받게 되어 켜 두었습니다(`PushDeviceRegistrar.serverSyncEnabled = true`). 서버 문서대로 FCM 등록이 끝난 뒤(`didReceiveRegistrationToken`)에만 설치 ID를 보내므로 Firebase 설정이 없는 빌드는 서버를 호출하지 않습니다. 서버는 iOS에 APNs alert(제목·본문·기본 사운드)와 `type`/`roomId` data를 함께 보냅니다.
-  - Firebase 콘솔(프로젝트 `findku-bd2dc`)에 iOS 앱(번들 ID `kr.ac.konkuk.finders.ios`)을 추가하고 받은 `GoogleService-Info.plist`를 `Finders/Resources/`에 넣은 뒤 `python3 Scripts/generate_project.py`를 실행하면 번들에 포함됩니다. 파일이 없으면 Firebase를 초기화하지 않고 나머지 기능은 그대로 동작합니다.
-  - 실기기 수신에는 유료 Apple Developer 팀의 Push Notifications capability와 APNs 키가 필요합니다. 절차는 `Documentation/DEPLOYMENT_KR.md` 10절. 시뮬레이터에서는 `xcrun simctl push <UDID> kr.ac.konkuk.finders.ios payload.json`으로 수신과 화면 이동을 확인할 수 있습니다.
+  - Firebase 프로젝트 `findku-bd2dc`의 iOS 앱(번들 ID `kr.ac.konkuk.finders.app`) 설정 파일 `Finders/Resources/GoogleService-Info.plist`가 저장소에 포함되어 있고 프로젝트 생성 시 번들에 들어갑니다. 파일이 없으면 Firebase를 초기화하지 않고 나머지 기능은 그대로 동작합니다. 번들 ID는 2026-11-07에 `kr.ac.konkuk.finders.ios`에서 바꿨습니다(이전 ID는 다른 Apple 팀이 보유해 등록 불가).
+  - 실기기 수신에는 유료 Apple Developer 팀의 Push Notifications capability와 APNs 키가 필요하며, 프로젝트는 기본으로 푸시 엔타이틀먼트를 포함해 생성됩니다(없는 팀은 `FINDERS_PUSH_ENTITLEMENTS=0`). 절차는 `Documentation/DEPLOYMENT_KR.md` 10절. 시뮬레이터에서는 `xcrun simctl push <UDID> kr.ac.konkuk.finders.app payload.json`으로 수신과 화면 이동을 확인할 수 있습니다.
 - 채팅 읽음 처리는 Android PR #7과 같이 상대가 보낸 마지막 메시지만 읽음으로 보내고, 이미 보낸 위치 이하로는 다시 보내지 않으며, 실패 시 1초·2초 간격으로 최대 3회 재시도합니다. 재접속 시 `GET /chat/rooms/{id}/read`로 놓친 읽음 위치를 맞춥니다.
 - 채팅은 서버 PR #49·Android PR #6(2026-10-27) 계약을 따르고, 서버 PR #56(2026-11-06)의 상대 이름·미읽음 개수·방 단건 조회를 반영했습니다(제목 없는 방은 상대 이름, 목록·채팅 탭 배지, 푸시 딥링크는 단건 조회). 게시물 상세에서 채팅을 시작하면 게시물별 방이 만들어지고, 목록에는 게시물 제목·마지막 메시지·시각이, 내 메시지 옆에는 읽음/안읽음이 표시됩니다. 로컬 Backend DB에는 `finders-server-api/deploy/sql/20261024-post-chat.sql`을 적용했습니다.
 - Release 빌드는 Android와 같은 운영 서버 `https://finders.hyungyu.dev`를 사용하고(`APIClient.swift`의 `#if DEBUG`), `Info-Release.plist`에는 localhost HTTP 예외가 없습니다. 배포 절차: `Documentation/DEPLOYMENT_KR.md`.
@@ -72,8 +72,8 @@ bash Scripts/run-simulator.sh          # 시뮬레이터 빌드·설치·실행,
 bash Tests/run-contract-tests.sh        # 모델·API·STOMP 계약 검증
 bash Tests/run-integration-smoke.sh     # localhost 실제 서버 검증
 python3 Scripts/generate_project.py     # Swift/리소스 추가 후 프로젝트 갱신
-xcrun simctl push <UDID> kr.ac.konkuk.finders.ios payload.json              # 시뮬레이터에 푸시 주입(aps.alert + type/roomId 등)
-xcrun simctl launch <UDID> kr.ac.konkuk.finders.ios -FindersNotificationTarget CHAT:3   # Debug 빌드: 알림 탭과 같은 화면 이동(CHAT:방ID, COMMENT:FOUND:글ID, MATCH:LOST:글ID)
+xcrun simctl push <UDID> kr.ac.konkuk.finders.app payload.json              # 시뮬레이터에 푸시 주입(aps.alert + type/roomId 등)
+xcrun simctl launch <UDID> kr.ac.konkuk.finders.app -FindersNotificationTarget CHAT:3   # Debug 빌드: 알림 탭과 같은 화면 이동(CHAT:방ID, COMMENT:FOUND:글ID, MATCH:LOST:글ID)
 ```
 
 `Finders.xcodeproj`는 생성기가 만든 파일이며 Firebase SDK를 Swift Package(`firebase-ios-sdk` 13.x)로 참조합니다. 처음 빌드할 때 Xcode가 패키지를 내려받으므로 네트워크가 필요하고 몇 분이 걸립니다.

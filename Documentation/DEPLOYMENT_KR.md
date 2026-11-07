@@ -11,7 +11,7 @@ iOS 개발 경험이 없는 사람을 기준으로 썼습니다. 순서대로 �
 | 프라이버시 매니페스트 | `Finders/Resources/PrivacyInfo.xcprivacy`. UserDefaults 사용 사유(CA92.1)와 수집 데이터(이메일·이름·사진·게시글) 선언 |
 | 앱 아이콘·런치 화면 | `Assets.xcassets`에 1024px 아이콘과 런치 배경색 |
 | 버전 | `MARKETING_VERSION = 1.0`, `CURRENT_PROJECT_VERSION = 1` (`Scripts/generate_project.py`) |
-| 번들 ID | `kr.ac.konkuk.finders.ios` (아래 1단계에서 본인 소유 ID로 바꿔야 함) |
+| 번들 ID | `kr.ac.konkuk.finders.app` (2026-11-07 변경: `kr.ac.konkuk.finders.ios`는 다른 Apple 팀이 보유해 등록 불가) |
 | 기기 | iPhone + iPad(`TARGETED_DEVICE_FAMILY = "1,2"`), iOS 17.0 이상 |
 
 프로젝트 파일(`Finders.xcodeproj`)은 `python3 Scripts/generate_project.py`가 매번 다시 만듭니다. Xcode 안에서 바꾼 설정은 다음 생성 때 사라지므로, **번들 ID·버전·팀 같은 값은 반드시 `Scripts/generate_project.py`에서 바꿉니다.**
@@ -122,11 +122,11 @@ App Store Connect → 앱 → **App Store** 탭 → 버전 1.0에서 아래를 �
 
 1. **유료 Apple Developer Program**(연 99 USD). 무료 Personal Team은 Push Notifications capability를 쓸 수 없어 `aps-environment` 엔타이틀먼트가 있는 빌드를 서명하지 못합니다.
 2. developer.apple.com → Certificates, Identifiers & Profiles → **Keys**에서 APNs 키(.p8)를 만들고, Firebase 콘솔 → 프로젝트 설정 → Cloud Messaging → **Apple 앱 구성**에 업로드합니다.
-3. Firebase 콘솔에 iOS 앱(번들 ID `kr.ac.konkuk.finders.ios`)을 추가하고 `GoogleService-Info.plist`를 받아 `Finders/Resources/`에 둡니다.
-4. 프로젝트를 엔타이틀먼트 포함으로 다시 생성합니다. `Finders/Finders.entitlements`의 `aps-environment`는 Xcode가 App Store 아카이브에서 `production`으로 바꿉니다.
+3. Firebase 콘솔에 iOS 앱(번들 ID `kr.ac.konkuk.finders.app`)을 추가하고 `GoogleService-Info.plist`를 받아 `Finders/Resources/`에 둡니다. 2026-11-07부터 저장소에 포함되어 있으며, Firebase 프로젝트나 번들 ID가 바뀌면 교체합니다.
+4. 프로젝트는 기본으로 `Finders/Finders.entitlements`(aps-environment)를 포함해 생성됩니다(2026-11-07부터). `aps-environment`는 Xcode가 App Store 아카이브에서 `production`으로 바꿉니다. 무료 Personal Team처럼 Push Notifications capability가 없는 팀에서 빌드해야 하면 엔타이틀먼트 없이 다시 생성합니다.
 
 ```bash
-FINDERS_PUSH_ENTITLEMENTS=1 python3 Scripts/generate_project.py
+FINDERS_PUSH_ENTITLEMENTS=0 python3 Scripts/generate_project.py
 ```
 
 5. 서버는 PR #54(2026-11-04)부터 `platform: IOS`를 받고 iOS에 APNs alert를 보냅니다. 기존 운영 DB에는 `deploy/sql/20261104-ios-push-platform.sql`을 먼저 적용해야 IOS 기기 행을 저장할 수 있습니다. 앱은 로그인 시 Firebase 설치 ID를 `PUT /api/v1/users/me/push-devices`로 등록하고 로그아웃·탈퇴 전에 해제합니다(`Finders/Services/PushDeviceRegistrar.swift`).
@@ -135,7 +135,7 @@ FINDERS_PUSH_ENTITLEMENTS=1 python3 Scripts/generate_project.py
 시뮬레이터 확인은 유료 계정 없이 가능합니다. 서버가 iOS에 보내는 형식(`aps.alert` + `type`/`roomId` data)은 그대로 표시되고 탭하면 채팅방이 열립니다. `content-available`만 있는 data 메시지도 앱이 로컬 알림으로 바꿔 표시합니다.
 
 ```bash
-xcrun simctl push <SIMULATOR_UDID> kr.ac.konkuk.finders.ios payload.json
+xcrun simctl push <SIMULATOR_UDID> kr.ac.konkuk.finders.app payload.json
 ```
 
 ## 11. 이 프로젝트에 없는 것

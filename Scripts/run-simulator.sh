@@ -60,4 +60,4 @@ if [[ "$simulator_state" != "Booted" ]]; then
 fi
 xcrun simctl bootstatus "$simulator_udid" -b
 xcrun simctl install "$simulator_udid" .build/Simulator/Build/Products/Debug-iphonesimulator/Finders.app
-xcrun simctl launch --terminate-running-process "$simulator_udid" kr.ac.konkuk.finders.ios
+xcrun simctl launch --terminate-running-process "$simulator_udid" kr.ac.konkuk.finders.app

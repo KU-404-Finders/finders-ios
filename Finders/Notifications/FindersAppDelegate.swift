@@ -26,7 +26,7 @@ final class FindersAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         // Harmless without the aps-environment entitlement: didFailToRegister is logged and nothing else changes.
         application.registerForRemoteNotifications()
         #if DEBUG
-        // `xcrun simctl launch <udid> kr.ac.konkuk.finders.ios -FindersNotificationTarget CHAT:3` acts like a notification tap.
+        // `xcrun simctl launch <udid> kr.ac.konkuk.finders.app -FindersNotificationTarget CHAT:3` acts like a notification tap.
         if let value = UserDefaults.standard.string(forKey: "FindersNotificationTarget") {
             NotificationRouter.shared.openLaunchArgument(value)
         }
