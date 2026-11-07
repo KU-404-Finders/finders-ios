@@ -290,14 +290,16 @@ final class APIClient: ObservableObject {
         try await request("chat/rooms", query: [.init(name: "page", value: String(page))], requiresLogin: true)
     }
 
-    /// The server lists rooms but has no single-room endpoint; a push notification only carries the id.
-    func findRoom(id: Int64, maxPages: Int = 5) async throws -> ChatRoom? {
-        for page in 0..<max(1, maxPages) {
-            let rooms = try await rooms(page: page)
-            if let room = rooms.first(where: { $0.id == id }) { return room }
-            if rooms.isEmpty { return nil }
-        }
-        return nil
+    /// Single room (server PR #56, `GET /chat/rooms/{id}`): members only, no read-cursor or rejoin side effects.
+    func room(id: Int64) async throws -> ChatRoom {
+        try await request("chat/rooms/\(id)", requiresLogin: true)
+    }
+
+    /// Room for a push notification's id; nil when the room does not exist or the user is not a member
+    /// (the server answers 403 for both, 404 on older deployments).
+    func findRoom(id: Int64) async throws -> ChatRoom? {
+        do { return try await room(id: id) }
+        catch let error as APIError where error.statusCode == 403 || error.statusCode == 404 { return nil }
     }
 
     /// Post-scoped room (postType "LOST"/"FOUND" + postId) or, with both nil, the legacy general room.

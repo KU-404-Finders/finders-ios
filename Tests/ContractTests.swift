@@ -36,6 +36,13 @@ struct ContractTests {
         let postRoom = try JSONDecoder().decode(ChatRoom.self, from: Data(#"{"id":2,"creatorId":1,"recipientId":2,"createdAt":"2026-10-24T08:00:00Z","postType":"FOUND","postId":10,"postTitle":"도서관에서 지갑을 주웠습니다","roomName":"도서관에서 지갑을 주웠습니다","lastMessageId":7,"lastMessage":"지갑 색상이 어떻게 되나요?","lastMessageAt":"2026-10-24T08:10:00Z","lastMessageSenderId":1}"#.utf8))
         try expect(postRoom.displayTitle == "도서관에서 지갑을 주웠습니다" && postRoom.previewText == "지갑 색상이 어떻게 되나요?" && postRoom.activityAt == "2026-10-24T08:10:00Z" && postRoom.postId == 10,
                    "Post-scoped rooms show the post title, last message, and last message time")
+        try expect(postRoom.partnerName == nil && postRoom.unreadTotal == 0, "Rooms from older servers have no partner name or unread total")
+        // Server PR #56: otherUserName and unreadMessageCount; rooms without a post title fall back to the partner's name.
+        let namedRoom = try JSONDecoder().decode(ChatRoom.self, from: Data(#"{"id":3,"creatorId":1,"recipientId":2,"createdAt":"2026-10-24T08:00:00Z","roomName":"이전 채팅","otherUserName":" 고현규 ","unreadMessageCount":2}"#.utf8))
+        try expect(namedRoom.displayTitle == "고현규" && namedRoom.partnerName == "고현규" && namedRoom.unreadTotal == 2,
+                   "Legacy rooms use the partner's name as the title and expose the unread total")
+        let deletedPartner = try JSONDecoder().decode(ChatRoom.self, from: Data(#"{"id":4,"creatorId":1,"recipientId":2,"createdAt":"2026-10-24T08:00:00Z","postTitle":"쿠 인형","otherUserName":"탈퇴한 사용자","unreadMessageCount":0}"#.utf8))
+        try expect(deletedPartner.displayTitle == "쿠 인형" && deletedPartner.partnerName == "탈퇴한 사용자", "Post titles win over the partner name")
         let message = try JSONDecoder().decode(ChatMessage.self, from: Data(#"{"id":1,"roomId":1,"senderId":1,"content":"안녕하세요","createdAt":"2026-10-24T08:00:00Z","unreadCount":1,"postType":"FOUND","postId":10}"#.utf8))
         try expect(message.unreadCount == 1 && message.postId == 10, "Messages carry unreadCount and post identifiers")
         // Profile: the server's UserMeResponse has no role; Android gates the admin menu on role == "ADMIN".
@@ -256,6 +263,13 @@ struct ContractTests {
             if path == "/api/v1/chat/rooms/7/messages" {
                 return (200, #"{"success":true,"message":"대화","data":[{"id":2,"roomId":7,"senderId":2,"content":"나중 메시지","createdAt":"2026-10-08T01:01:00Z","unreadCount":1},{"id":1,"roomId":7,"senderId":1,"content":"이전 메시지","createdAt":"2026-10-08T01:00:00Z","unreadCount":0}]}"#)
             }
+            if path == "/api/v1/chat/rooms/7" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"채팅방 상세","data":{"id":7,"creatorId":1,"recipientId":3,"createdAt":"2026-10-24T08:00:00Z","postType":"FOUND","postId":4,"postTitle":"검은 지갑","otherUserName":"이수민","unreadMessageCount":1}}"#)
+            }
+            if path == "/api/v1/chat/rooms/99" {
+                return (403, #"{"success":false,"message":"채팅방 참여자가 아닙니다."}"#)
+            }
             if path == "/api/v1/chat/rooms" {
                 let page = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "page" }?.value
                 return page == "0"
@@ -326,9 +340,13 @@ struct ContractTests {
         try expect(captured.last!.method == "DELETE" && captured.last!.path == "/api/v1/users/me/push-devices/fid-ABC_123", "Device removal targets the installation path")
         do { _ = try await api.registerPushDevice(installationID: " "); throw TestFailure(description: "Blank installation ID accepted") }
         catch is APIError {}
+        // Single-room lookup (server PR #56) for push deep links; 403 (not a member / no such room) → nil.
         let roomSeven = try await api.findRoom(id: 7)
-        let missingRoom = try await api.findRoom(id: 99, maxPages: 2)
-        try expect(roomSeven?.postId == 4 && missingRoom == nil, "Rooms are found across pages and missing rooms return nil")
+        try expect(captured.last!.method == "GET" && captured.last!.path == "/api/v1/chat/rooms/7" && captured.last!.authorization == "Bearer new",
+                   "Room lookup uses the single-room endpoint with the JWT")
+        let missingRoom = try await api.findRoom(id: 99)
+        try expect(roomSeven?.postId == 4 && roomSeven?.partnerName == "이수민" && roomSeven?.unreadTotal == 1 && missingRoom == nil,
+                   "Room detail decodes the partner name and unread total; forbidden rooms return nil")
         // Reports and blocks (server docs/report-block.md).
         let receipt = try await api.report(type: .found, id: 4, reason: .other, detail: "  ")
         let reportBody = try JSONSerialization.jsonObject(with: captured.last!.body) as! [String: Any]

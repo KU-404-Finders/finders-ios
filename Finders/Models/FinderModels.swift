@@ -245,12 +245,23 @@ struct ChatRoom: Codable, Identifiable, Hashable {
     var lastMessage: String? = nil
     var lastMessageAt: String? = nil
     var lastMessageSenderId: Int64? = nil
+    // Server PR #56: the other participant's current name and the caller's own unread total.
+    var otherUserName: String? = nil
+    var unreadMessageCount: Int? = nil
     func partnerID(currentUserID: Int64) -> Int64 { currentUserID == creatorId ? recipientId : creatorId }
-    /// Android ChatListScreen: `room.postTitle?.takeIf { it.isNotBlank() } ?: "채팅방 #${room.id}"`.
+    /// The partner's name when the server sends one ("탈퇴한 사용자" for deleted accounts).
+    var partnerName: String? {
+        let name = otherUserName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? nil : name
+    }
+    /// Post title first (Android ChatListScreen); rooms without one show the partner's name instead of `채팅방 #ID`.
     var displayTitle: String {
         if let postTitle, !postTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return postTitle }
+        if let partnerName { return partnerName }
         return "채팅방 #\(id)"
     }
+    /// Messages from the partner the current user has not read yet; 0 for servers without the field.
+    var unreadTotal: Int { max(0, unreadMessageCount ?? 0) }
     /// Android: `room.lastMessage?.takeIf { it.isNotBlank() } ?: "아직 메시지가 없습니다."`.
     var previewText: String {
         if let lastMessage, !lastMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return lastMessage }

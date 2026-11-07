@@ -57,7 +57,7 @@ cd finders-ios/Backend
   - Firebase 콘솔(프로젝트 `findku-bd2dc`)에 iOS 앱(번들 ID `kr.ac.konkuk.finders.ios`)을 추가하고 받은 `GoogleService-Info.plist`를 `Finders/Resources/`에 넣은 뒤 `python3 Scripts/generate_project.py`를 실행하면 번들에 포함됩니다. 파일이 없으면 Firebase를 초기화하지 않고 나머지 기능은 그대로 동작합니다.
   - 실기기 수신에는 유료 Apple Developer 팀의 Push Notifications capability와 APNs 키가 필요합니다. 절차는 `Documentation/DEPLOYMENT_KR.md` 10절. 시뮬레이터에서는 `xcrun simctl push <UDID> kr.ac.konkuk.finders.ios payload.json`으로 수신과 화면 이동을 확인할 수 있습니다.
 - 채팅 읽음 처리는 Android PR #7과 같이 상대가 보낸 마지막 메시지만 읽음으로 보내고, 이미 보낸 위치 이하로는 다시 보내지 않으며, 실패 시 1초·2초 간격으로 최대 3회 재시도합니다. 재접속 시 `GET /chat/rooms/{id}/read`로 놓친 읽음 위치를 맞춥니다.
-- 채팅은 서버 PR #49·Android PR #6(2026-10-27) 계약을 따릅니다. 게시물 상세에서 채팅을 시작하면 게시물별 방이 만들어지고, 목록에는 게시물 제목·마지막 메시지·시각이, 내 메시지 옆에는 읽음/안읽음이 표시됩니다. 로컬 Backend DB에는 `finders-server-api/deploy/sql/20261024-post-chat.sql`을 적용했습니다.
+- 채팅은 서버 PR #49·Android PR #6(2026-10-27) 계약을 따르고, 서버 PR #56(2026-11-06)의 상대 이름·미읽음 개수·방 단건 조회를 반영했습니다(제목 없는 방은 상대 이름, 목록·채팅 탭 배지, 푸시 딥링크는 단건 조회). 게시물 상세에서 채팅을 시작하면 게시물별 방이 만들어지고, 목록에는 게시물 제목·마지막 메시지·시각이, 내 메시지 옆에는 읽음/안읽음이 표시됩니다. 로컬 Backend DB에는 `finders-server-api/deploy/sql/20261024-post-chat.sql`을 적용했습니다.
 - Release 빌드는 Android와 같은 운영 서버 `https://finders.hyungyu.dev`를 사용하고(`APIClient.swift`의 `#if DEBUG`), `Info-Release.plist`에는 localhost HTTP 예외가 없습니다. 배포 절차: `Documentation/DEPLOYMENT_KR.md`.
 - OS의 사진 선택기·키보드·권한 UI는 iOS 시스템 UI입니다. Android 픽셀 스크린샷과의 완전 동일성을 보장하지 않습니다.
 

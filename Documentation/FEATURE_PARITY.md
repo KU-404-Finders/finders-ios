@@ -27,7 +27,7 @@
 | 유사도 표시 설정 | `DisplayPreferences`에 기기 로컬 설정, 기본 숨김 | 프로필의 로컬 토글과 상세 화면 점수 표시 연결 구현(기본 숨김) | 점수는 서버 응답을 사용. 점수 공개 여부를 서버 계정 정보로 저장하는 API는 없음 |
 | 프로필 / 내 글 | 사용자 정보, 내 분실·습득 글, 개수 표시 | 프로필·등록 개수·내 글 목록 및 상세 이동 화면 구현 | 내 글 목록 응답의 `{count, items}` 계약을 그대로 사용. 공개 목록과 달리 완료 글도 조회 가능 |
 | 채팅 생성 / 목록 / 내역 / 전송 | 작성자와 방 생성, REST 내역, STOMP 메시지 전송·수신 | 목록·대화 화면, REST·STOMP, 재연결·전송 확인·실패 상태 구현 | 실제 두 계정 사이 WebSocket 전송과 REST 내역 저장 확인 |
-| 채팅 읽음 / 게시물별 방 / 목록 미리보기 | Android PR #6(2026-10-27 병합): 읽음 처리 API·읽음 토픽 구독, 내 메시지에 `읽음`/`안읽음` 표시, 목록 제목은 `postTitle`, 미리보기는 `lastMessage`, 시각은 `lastMessageAt ?: createdAt` | 동일하게 구현. 방 생성 시 게시물 종류·ID를 함께 보내 게시물별 방을 만들고, 목록은 게시물 제목·마지막 메시지·기기 시간대 HH:mm을 표시 | 서버 PR #49(2026-10-27 병합) 계약. 이전 방은 `postTitle`이 null이라 `채팅방 #ID`로 표시. 채팅 시각은 UTC이므로 iOS는 기기 시간대로 변환(Android는 UTC 시각을 그대로 표시) |
+| 채팅 읽음 / 게시물별 방 / 목록 미리보기 | Android PR #6(2026-10-27 병합): 읽음 처리 API·읽음 토픽 구독, 내 메시지에 `읽음`/`안읽음` 표시, 목록 제목은 `postTitle`, 미리보기는 `lastMessage`, 시각은 `lastMessageAt ?: createdAt` | 동일하게 구현. 방 생성 시 게시물 종류·ID를 함께 보내 게시물별 방을 만들고, 목록은 게시물 제목·마지막 메시지·기기 시간대 HH:mm을 표시 | 서버 PR #49(2026-10-27 병합) 계약. 이전 방은 `postTitle`이 null이라 상대 이름(`otherUserName`)으로 표시. 채팅 시각은 UTC이므로 iOS는 기기 시간대로 변환(Android는 UTC 시각을 그대로 표시) |
 | 로그아웃 / 회원 탈퇴 | 실제 로그아웃·회원 탈퇴 API와 확인 창 | 프로필 확인 창·API 호출·로컬 자격 증명 제거 구현 | 탈퇴는 기존 서버 동작을 따르며 확인 후 호출하도록 구성 |
 | 개발 서버 설정 / 미리보기 | Android Retrofit 기본 서버 설정 | Android에 없는 서버 설정·디자인 미리보기·데모 로그인 버튼 UI 제거 | 기본 API 주소는 `http://localhost:18081`. 서비스 계층의 서버별 Keychain 구분 유지. 네트워크 실패를 예시 데이터로 대체하지 않음 |
 | 게시글 신고 / 사용자 차단 | 상세 상단 `⋮` 메뉴 → 신고 사유 5개 선택 다이얼로그 / 차단 확인 다이얼로그. PR #8(2026-11-04)은 API 연동을 명시했으나 `PostDetailScreen.kt`의 콜백은 아직 `println`과 완료 창만 실행 | 2026-11-04 서버 API 연결(`ItemDetailView.swift`, `APIClient.report/block`). 사유는 서버 `ReportReason` 코드로 전송, 성공 응답 뒤에만 완료 창 표시, 차단 완료 시 상세를 닫고 게시판 재조회. 실패 메시지는 다이얼로그 안에 표시 | 서버 PR #52(2026-11-02): `POST /reports`, `POST/DELETE /users/{id}/block`, `GET /users/me/blocks`. 차단한 작성자의 글은 서버가 목록·상세(404)에서 숨기고 채팅을 403으로 막음. 운영 DB에는 `deploy/sql/20261027-reports-blocks.sql` 필요 |
@@ -37,7 +37,7 @@
 | 푸시 기기 등록 | PR #7·#8: `PushDeviceManager.kt`가 토큰을 저장하고 로그인 후 등록·로그아웃 전 해제. `SERVER_SYNC_ENABLED = false`, 요청 본문은 `fcmToken`(서버 계약은 `installationId`) | 2026-11-04 `PushDeviceRegistrar.swift`: FCM 등록 완료 후 받은 Firebase 설치 ID를 저장, 로그인 후 등록·로그아웃/탈퇴 전 4초 제한 해제. 서버 계약대로 `{platform:"IOS", installationId}` 전송, `serverSyncEnabled = true` | 서버 PR #54가 `IOS`를 허용. 기존 DB에는 `deploy/sql/20261104-ios-push-platform.sql` 필요. Android는 서버 계약과 필드명이 달라(fcmToken) 켜기 전에 맞춰야 함 |
 | 채팅 읽음 처리 보강 | PR #7: 화면이 보일 때만 읽음 전송, 상대가 보낸 마지막 메시지 기준, 확정 위치 이하 재전송 금지, 1초·2초 재시도 3회, 재접속 시 읽음 상태 재조회, 읽음이 된 메시지는 되돌리지 않음 | 2026-11-04 `ChatClient.swift`에 동일 규칙 적용. 화면을 벗어나면 연결을 끊으므로 가시성 조건은 연결 생명주기로 대신함 | 서버 `GET/PATCH /chat/rooms/{id}/read` 계약 그대로 |
 
-채팅 목록은 Android 원본처럼 `채팅방 #{ID}`, `참여자 {ID} · {ID}`, `채팅방을 열어 메시지를 확인하세요.`를 표시합니다. API가 제공하지 않는 상대방 이름이나 최근 메시지를 만들지 않았습니다.
+채팅 목록 제목은 게시물 제목이고, 제목이 없는 이전 방은 서버 PR #56(2026-11-06)의 `otherUserName`(상대 이름)을 씁니다. 둘 다 없을 때만 `채팅방 #{ID}`입니다. 같은 응답의 `unreadMessageCount`로 방별 배지와 채팅 탭 배지를 표시하고, 푸시 딥링크는 `GET /api/v1/chat/rooms/{roomId}` 단건 조회로 방을 엽니다. Android(develop)는 2026-11-07 기준 아직 이 필드를 쓰지 않습니다.
 
 ## 원본 디자인과 자산
 

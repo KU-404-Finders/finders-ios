@@ -67,7 +67,24 @@ private extension ChatRoom {
         switch postType { case "FOUND": return "습득물"; case "LOST": return "분실물"; default: return nil }
     }
     var roomSubtitle: String {
-        switch postType { case "FOUND": return "습득물 게시글 채팅"; case "LOST": return "분실물 게시글 채팅"; default: return "1:1 채팅" }
+        let kind: String
+        switch postType { case "FOUND": kind = "습득물 게시글 채팅"; case "LOST": kind = "분실물 게시글 채팅"; default: kind = "1:1 채팅" }
+        // The partner's name goes in the subtitle when the title is already the post title.
+        if let partnerName, partnerName != displayTitle { return "\(partnerName) · \(kind)" }
+        return kind
+    }
+}
+
+/// Unread count capsule for the room list (Android-style badge; hidden at 0).
+private struct UnreadBadge: View {
+    let count: Int
+    var body: some View {
+        if count > 0 {
+            Text(count > 99 ? "99+" : String(count)).font(chatFont(11, "Bold")).foregroundStyle(.white)
+                .padding(.horizontal, 7).frame(minWidth: 22, minHeight: 22)
+                .background(ChatColors.green, in: Capsule())
+                .accessibilityLabel("안 읽은 메시지 \(count)개")
+        }
     }
 }
 
@@ -107,6 +124,8 @@ struct ChatListView: View {
             }
         }.background(.white).toolbar(.hidden, for: .navigationBar).navigationBarBackButtonHidden()
             .task { await load(reset: true) }
+            // Coming back from a room: its messages are now read, so refresh titles, previews, and badges.
+            .onAppear { if !rooms.isEmpty && !loading { Task { await load(reset: true) } } }
     }
 
     private func roomRow(_ room: ChatRoom) -> some View {
@@ -123,10 +142,14 @@ struct ChatListView: View {
                         Text(label).font(chatFont(10, "Bold")).foregroundStyle(ChatColors.green)
                             .padding(.horizontal, 6).padding(.vertical, 3).background(ChatColors.mint, in: Capsule())
                     }
+                    if let partnerName = room.partnerName, partnerName != room.displayTitle {
+                        Text(partnerName).font(chatFont(12, "SemiBold")).foregroundStyle(Color(hex: 0x6B6B6B)).lineLimit(1).layoutPriority(1)
+                    }
                     Text(room.previewText).font(chatFont(13)).foregroundStyle(room.lastMessage == nil ? ChatColors.gray : Color(hex: 0x555555)).lineLimit(1)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(hex: 0xC4C4C4))
+            if room.unreadTotal > 0 { UnreadBadge(count: room.unreadTotal) }
+            else { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(hex: 0xC4C4C4)) }
         }.padding(.horizontal, 18).padding(.vertical, 14).background(.white).contentShape(Rectangle())
     }
 
@@ -148,7 +171,7 @@ struct ChatListView: View {
             let result = try await session.client.rooms(page: nextPage)
             try Task.checkCancellation()
             guard requestID == request else { return }
-            if reset { rooms = result } else {
+            if reset { rooms = result; ChatUnreadStore.shared.apply(rooms: result) } else {
                 let existing = Set(rooms.map(\.id))
                 rooms.append(contentsOf: result.filter { !existing.contains($0.id) })
             }

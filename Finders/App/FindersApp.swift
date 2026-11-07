@@ -54,6 +54,8 @@ private enum NotificationRoute: Hashable, Identifiable {
 struct MainTabView: View {
     @EnvironmentObject private var session: AppSession
     @ObservedObject private var router = NotificationRouter.shared
+    @ObservedObject private var unread = ChatUnreadStore.shared
+    @Environment(\.scenePhase) private var scenePhase
     @State private var tab = 1
     @State private var showsSearch = false
     @State private var route: NotificationRoute?
@@ -83,6 +85,11 @@ struct MainTabView: View {
         }
         // Android asks for POST_NOTIFICATIONS once when a main route is first shown.
         .task { await FindersNotifications.requestAuthorizationOnce() }
+        // Chat tab badge: refresh on launch, on return to the foreground, and when a push arrives.
+        .task { unread.refresh(using: session.client) }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { unread.refresh(using: session.client) } }
+        .onChange(of: router.pending) { _, target in if target != nil { unread.refresh(using: session.client) } }
+        .onDisappear { unread.clear() }
         // A plain Task: clearing `pending` inside a `.task(id:)` would cancel the fetch it started.
         .onChange(of: router.pending, initial: true) { _, target in
             guard target != nil else { return }
@@ -117,21 +124,30 @@ struct MainTabView: View {
         HStack(spacing: 0) {
             tabButton(0, "분실물", icon: "magnifyingglass", selectedIcon: "magnifyingglass")
             tabButton(1, "습득물", icon: "checkmark.circle", selectedIcon: "checkmark.circle.fill")
-            tabButton(2, "채팅", icon: "bubble.left.and.bubble.right", selectedIcon: "bubble.left.and.bubble.right.fill")
+            tabButton(2, "채팅", icon: "bubble.left.and.bubble.right", selectedIcon: "bubble.left.and.bubble.right.fill", badge: unread.total)
             tabButton(3, "마이페이지", icon: "person", selectedIcon: "person.fill")
         }.frame(height: 80).background(Color.white.ignoresSafeArea(edges: .bottom))
             .overlay(alignment: .top) { Rectangle().fill(Color.black.opacity(0.06)).frame(height: 0.5) }
     }
-    private func tabButton(_ index: Int, _ title: String, icon: String, selectedIcon: String) -> some View {
+    private func tabButton(_ index: Int, _ title: String, icon: String, selectedIcon: String, badge: Int = 0) -> some View {
         let selected = tab == index
         return Button { withAnimation(.easeOut(duration: 0.18)) { tab = index } } label: {
             VStack(spacing: 5) {
                 Image(systemName: selected ? selectedIcon : icon).font(.system(size: 21, weight: selected ? .semibold : .regular))
                     .frame(width: 64, height: 32)
                     .background(selected ? Color(hex: 0xE7F3E9) : .clear, in: Capsule())
+                    .overlay(alignment: .topTrailing) {
+                        if badge > 0 {
+                            Text(badge > 99 ? "99+" : String(badge)).font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                                .padding(.horizontal, 5).frame(minWidth: 17, minHeight: 17)
+                                .background(Color(hex: 0xE53935), in: Capsule())
+                                .offset(x: 4, y: -4)
+                        }
+                    }
                 Text(title).finderFont(12, selected ? .semibold : .regular)
             }.foregroundStyle(selected ? FinderTheme.green : Color(hex: 0x8A8A8A))
                 .frame(maxWidth: .infinity).frame(height: 72).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityValue(badge > 0 ? "안 읽은 메시지 \(badge)개" : "")
     }
 }
