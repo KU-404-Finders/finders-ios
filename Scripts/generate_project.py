@@ -21,7 +21,7 @@ FIREBASE_URL = 'https://github.com/firebase/firebase-ios-sdk.git'
 FIREBASE_MIN_VERSION = '13.0.0'
 FIREBASE_PRODUCTS = ['FirebaseMessaging', 'FirebaseInstallations']
 MARKETING_VERSION = '1.0.1'   # Android versionName 1.0.1
-BUILD_NUMBER = '2'            # Android versionCode 2
+BUILD_NUMBER = '3'            # TestFlight 1.0.1 (3): FID 등록 수정. Android versionCode는 2
 
 def uid(value):
     return hashlib.sha1(value.encode()).hexdigest()[:24].upper()

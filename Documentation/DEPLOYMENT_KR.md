@@ -129,7 +129,7 @@ App Store Connect → 앱 → **App Store** 탭 → 버전 1.0에서 아래를 �
 FINDERS_PUSH_ENTITLEMENTS=0 python3 Scripts/generate_project.py
 ```
 
-5. 서버는 PR #54(2026-11-04)부터 `platform: IOS`를 받고 iOS에 APNs alert를 보냅니다. 기존 운영 DB에는 `deploy/sql/20261104-ios-push-platform.sql`을 먼저 적용해야 IOS 기기 행을 저장할 수 있습니다. 앱은 로그인 시 Firebase 설치 ID를 `PUT /api/v1/users/me/push-devices`로 등록하고 로그아웃·탈퇴 전에 해제합니다(`Finders/Services/PushDeviceRegistrar.swift`).
+5. 앱은 FCM에 설치 ID(FID) 방식으로 등록해야 서버의 `setFid` 발송이 도달합니다(`Info.plist`·`Info-Release.plist`의 `FirebaseMessagingInstallationIdEnabled = YES`, 2026-11-08). 이 키가 빠지면 등록은 200이어도 서버 로그에 `채팅 푸시 발송 실패 code=UNREGISTERED`가 남고 기기 행이 삭제됩니다. 서버는 PR #54(2026-11-04)부터 `platform: IOS`를 받고 iOS에 APNs alert를 보냅니다. 기존 운영 DB에는 `deploy/sql/20261104-ios-push-platform.sql`을 먼저 적용해야 IOS 기기 행을 저장할 수 있습니다. 앱은 로그인 시 Firebase 설치 ID를 `PUT /api/v1/users/me/push-devices`로 등록하고 로그아웃·탈퇴 전에 해제합니다(`Finders/Services/PushDeviceRegistrar.swift`).
 6. 운영 서버는 `FINDERS_PUSH_ENABLED=true`와 Firebase 서비스 계정 키가 있어야 발송합니다(서버 `docs/push-notifications.md`).
 
 시뮬레이터 확인은 유료 계정 없이 가능합니다. 서버가 iOS에 보내는 형식(`aps.alert` + `type`/`roomId` data)은 그대로 표시되고 탭하면 채팅방이 열립니다. `content-available`만 있는 data 메시지도 앱이 로컬 알림으로 바꿔 표시합니다.

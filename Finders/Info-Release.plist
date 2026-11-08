@@ -19,5 +19,8 @@
 <key>UIBackgroundModes</key><array><string>remote-notification</string></array>
 <!-- FindersAppDelegate forwards the APNs token to Firebase itself; no method swizzling. -->
 <key>FirebaseAppDelegateProxyEnabled</key><false/>
+<!-- Register with FCM by Firebase installation ID (FID) instead of a registration token: the server
+     addresses devices with Admin SDK setFid, which answers UNREGISTERED for a plain Installations ID. -->
+<key>FirebaseMessagingInstallationIdEnabled</key><true/>
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 </dict></plist>

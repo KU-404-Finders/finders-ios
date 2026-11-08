@@ -3,9 +3,6 @@ import UserNotifications
 #if canImport(FirebaseCore)
 import FirebaseCore
 #endif
-#if canImport(FirebaseInstallations)
-import FirebaseInstallations
-#endif
 #if canImport(FirebaseMessaging)
 import FirebaseMessaging
 #endif
@@ -16,8 +13,8 @@ import FirebaseMessaging
 @MainActor
 final class FindersAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     private(set) var firebaseConfigured = false
-    /// Set once FCM reports a registration token; the server wants the installation ID only after that.
-    private var fcmRegistered = false
+    /// FCM refuses FID registration until the APNs token is known, so `register` waits for it.
+    private var apnsTokenSet = false
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -43,31 +40,32 @@ final class FindersAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         #if canImport(FirebaseMessaging)
         Messaging.messaging().delegate = self
         #endif
-        refreshInstallationID()
         #endif
     }
 
-    /// The server identifies a device by its Firebase installation ID (FID), not by the FCM token, and
-    /// wants it only after FCM registration has completed (server docs/push-notifications.md): the FID
-    /// is read once Messaging holds a registration token, which also implies the APNs token was set.
+    /// The server identifies a device by its Firebase installation ID (FID) and sends with the Admin SDK's
+    /// `setFid`, so the app instance must be registered with FCM *by FID*
+    /// (`FirebaseMessagingInstallationIdEnabled` in Info.plist; server docs/push-notifications.md). A plain
+    /// `Installations.installationID` is not enough: FCM answers UNREGISTERED and the server drops the device.
+    /// `register` is idempotent and always answers through `messaging(_:didReceiveRegistration:)`, which is
+    /// the only place the FID is handed to the server. Called once the APNs token is set and on every
+    /// return to the foreground; without an APNs token (simulator builds without push) nothing is sent.
     func refreshInstallationID() {
-        #if canImport(FirebaseInstallations)
-        guard firebaseConfigured, fcmRegistered else { return }
-        Installations.installations().installationID { id, _ in
-            guard let id else { return }
-            Task { @MainActor in PushDeviceRegistrar.shared.onInstallationIDUpdated(id) }
+        #if canImport(FirebaseMessaging)
+        guard firebaseConfigured, apnsTokenSet else { return }
+        Messaging.messaging().register { error in
+            if let error { NSLog("FindersPush: FCM registration failed: %@", error.localizedDescription) }
         }
         #endif
     }
 
-    private func fcmRegistrationCompleted() {
-        fcmRegistered = true
-        refreshInstallationID()
-    }
-
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         #if canImport(FirebaseMessaging)
-        if firebaseConfigured { Messaging.messaging().apnsToken = deviceToken }
+        guard firebaseConfigured else { return }
+        Messaging.messaging().apnsToken = deviceToken
+        apnsTokenSet = true
+        // Register now that the FID registration can carry this APNs token.
+        refreshInstallationID()
         #endif
     }
 
@@ -108,10 +106,17 @@ final class FindersAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
 
 #if canImport(FirebaseMessaging)
 extension FindersAppDelegate: MessagingDelegate {
-    /// FCM registration finished (or the token rotated): now the installation ID may be sent to the server.
-    nonisolated func messaging(_ messaging: Messaging, didReceiveRegistrationToken fcmToken: String?) {
-        guard fcmToken != nil else { return }
-        Task { @MainActor in self.fcmRegistrationCompleted() }
+    /// FID registration with FCM finished (or was refreshed): this installation ID is what the server
+    /// must store, because the server targets it with `setFid`.
+    nonisolated func messaging(_ messaging: Messaging, didReceiveRegistration installationId: String?) {
+        guard let installationId else { return }
+        Task { @MainActor in PushDeviceRegistrar.shared.onInstallationIDUpdated(installationId) }
+    }
+
+    /// FCM no longer knows this installation (explicit unregister or SDK reset): forget it locally so a
+    /// stale ID is never re-sent; the next `register` delivers the current one.
+    nonisolated func messaging(_ messaging: Messaging, didUnregister installationId: String) {
+        Task { @MainActor in PushDeviceRegistrar.shared.onInstallationIDUnregistered(installationId) }
     }
 }
 #endif

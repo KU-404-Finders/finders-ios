@@ -9,11 +9,15 @@ final class PushDeviceRegistrar {
     static let shared = PushDeviceRegistrar()
     static let platform = "IOS"
     /// Server PR #54 (2026-11-04) accepts `platform: IOS` and sends APNs alerts, so registration is on.
-    /// It only ever fires once Firebase is configured (GoogleService-Info.plist) and FCM registration has
-    /// completed, so builds without Firebase never call the server. Existing production databases need
-    /// `deploy/sql/20261104-ios-push-platform.sql` before the first IOS row can be stored.
+    /// It only ever fires once Firebase is configured (GoogleService-Info.plist) and FCM has confirmed the
+    /// FID registration (`messaging(_:didReceiveRegistration:)`), so builds without Firebase never call the
+    /// server. Existing production databases need `deploy/sql/20261104-ios-push-platform.sql`.
     static let serverSyncEnabled = true
-    private static let storageKey = "finders.push.installationId"
+    /// Key suffix `.fcm` marks IDs confirmed by FCM's FID registration (2026-11-08). Builds up to cb5dec7
+    /// stored a plain Installations ID under the old key; FCM answers UNREGISTERED for those, so they are
+    /// discarded instead of being re-sent before the new callback arrives.
+    private static let storageKey = "finders.push.installationId.fcm"
+    private static let legacyStorageKey = "finders.push.installationId"
 
     private let defaults: UserDefaults
     private weak var api: APIClient?
@@ -24,6 +28,7 @@ final class PushDeviceRegistrar {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         installationID = defaults.string(forKey: Self.storageKey)
+        defaults.removeObject(forKey: Self.legacyStorageKey)
     }
 
     /// AppSession hands over its client; the registrar never owns credentials.
@@ -31,13 +36,20 @@ final class PushDeviceRegistrar {
 
     var isLoggedIn: Bool { api?.hasCredentials ?? false }
 
-    /// Called whenever Firebase reports an installation ID (app start, foreground, ID rotation).
+    /// Called whenever FCM confirms the FID registration (app start, APNs token set, foreground, rotation).
     func onInstallationIDUpdated(_ value: String) {
         let id = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty, id.count <= 255 else { return }
         installationID = id
         defaults.set(id, forKey: Self.storageKey)
         syncIfLoggedIn()
+    }
+
+    /// FCM reported this installation as unregistered: drop it so logout/sync never reuse it.
+    func onInstallationIDUnregistered(_ value: String) {
+        guard installationID == value.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        installationID = nil
+        defaults.removeObject(forKey: Self.storageKey)
     }
 
     func onLoginSucceeded() {
