@@ -205,9 +205,13 @@ struct UserProfile: Codable, Identifiable, Hashable {
     let name: String
     let foundItemCount: Int
     let lostItemCount: Int
-    /// Android UserModels adds `role`; the server's UserMeResponse does not send it yet, so it stays nil.
+    /// Server PR #59 (2026-11-09) adds `role` ("USER"/"ADMIN"), `admin` and `suspended` to /users/me;
+    /// older servers omit them, so all three are optional.
     var role: String? = nil
-    var isAdmin: Bool { role?.uppercased() == "ADMIN" }
+    var admin: Bool? = nil
+    var suspended: Bool? = nil
+    var isAdmin: Bool { admin == true || role?.uppercased() == "ADMIN" }
+    var isSuspended: Bool { suspended == true }
 }
 
 struct ItemComment: Codable, Identifiable, Hashable {

@@ -49,9 +49,33 @@ struct ContractTests {
         let profile = try JSONDecoder().decode(UserProfile.self, from: Data(#"{"id":1,"email":"me@konkuk.ac.kr","name":"김건국","foundItemCount":2,"lostItemCount":3}"#.utf8))
         let admin = try JSONDecoder().decode(UserProfile.self, from: Data(#"{"id":1,"email":"me@konkuk.ac.kr","name":"김건국","foundItemCount":2,"lostItemCount":3,"role":"ADMIN"}"#.utf8))
         try expect(!profile.isAdmin && admin.isAdmin, "Admin entry depends on an explicit ADMIN role")
+        // Server PR #59: /users/me adds role, admin and suspended; either flag opens the admin menu.
+        let flagged = try JSONDecoder().decode(UserProfile.self, from: Data(#"{"id":1,"email":"me@konkuk.ac.kr","name":"김건국","foundItemCount":0,"lostItemCount":0,"role":"ADMIN","admin":true,"suspended":false}"#.utf8))
+        try expect(flagged.isAdmin && !flagged.isSuspended, "PR #59 profile flags decode")
+        try adminContracts()
         try moderationContracts()
         try notificationContracts()
         try passwordResetContracts()
+    }
+
+    /// Server PR #59 docs/admin/README.md: AdminDtos records; enum-valued fields stay strings.
+    static func adminContracts() throws {
+        let page = try JSONDecoder().decode(AdminPage<AdminReport>.self, from: Data(#"{"items":[{"id":5,"reporterId":1,"reporterName":"김건국","reportedUserId":2,"reportedUserName":"이수민","postType":"FOUND","postId":4,"postTitle":"검은 지갑","reason":"허위 정보","reasonCode":"FALSE_INFORMATION","detail":null,"status":"RECEIVED","isProcessed":false,"processedAction":null,"action":null,"processedBy":null,"processedAt":null,"processingNote":null,"createdAt":"2026-11-09T01:00:00Z"},{"id":6,"reporterId":1,"reporterName":null,"reportedUserId":null,"reportedUserName":null,"postType":"LOST","postId":9,"postTitle":null,"reason":null,"reasonCode":"NEW_CODE","status":"ACTION_TAKEN","isProcessed":true,"processedAction":"DELETE_POST","action":"DELETE_POST","processedBy":3,"processedAt":"2026-11-09T02:00:00Z","processingNote":"광고","createdAt":"2026-11-08T15:00:00"}],"page":0,"size":20,"hasNext":true}"#.utf8))
+        try expect(page.hasNext && page.items.count == 2, "PageResult uses items + hasNext")
+        let open = page.items[0], done = page.items[1]
+        try expect(!open.processed && open.reasonLabel == "허위 정보" && open.postKindLabel == "습득물" && open.completedActionLabel == nil, "Open report fields")
+        try expect(done.processed && done.completedActionLabel == "게시글 삭제" && done.reasonLabel == "NEW_CODE" && done.reporterLabel == "탈퇴한 사용자"
+                   && done.postTitleLabel == "삭제되었거나 제목 없는 게시글", "Processed report falls back for missing names and unknown codes")
+        try expect(AdminDate.display("2026-11-09T01:00:00Z") == "2026.11.09 10:00" && AdminDate.display("2026-11-08T15:00:00") == "2026.11.08 15:00",
+                   "Instant is shown in Korea time; LocalDateTime as sent")
+        try expect(AdminReportAction.allCases.map(\.rawValue) == ["DISMISS_REPORT", "DELETE_POST", "SUSPEND_USER"]
+                   && AdminReportStatus.allCases.map(\.rawValue) == ["RECEIVED", "DISMISSED", "ACTION_TAKEN"], "Admin enums match the server")
+        let dashboard = try JSONDecoder().decode(AdminDashboard.self, from: Data(#"{"pendingReportCount":3,"userCount":10,"lostPostCount":4,"foundPostCount":8}"#.utf8))
+        try expect(dashboard.pendingReportCount == 3 && dashboard.foundPostCount == 8, "Dashboard decoding")
+        let user = try JSONDecoder().decode(AdminUser.self, from: Data(#"{"id":2,"email":"a@konkuk.ac.kr","name":"이수민","role":"USER","suspended":true,"suspensionReason":"광고","suspendedAt":"2026-11-09T01:00:00Z","createdAt":"2026-10-08T14:10:56"}"#.utf8))
+        try expect(user.suspended && !user.isAdmin && user.nameLabel == "이수민", "User view decoding")
+        let post = try JSONDecoder().decode(AdminPost.self, from: Data(#"{"postType":"LOST","id":3,"title":"텀블러","content":"x","userId":2,"userName":"이수민","imageUrl":null,"itemStatus":"RETURNED","createdAt":"2026-10-08T14:10:56"}"#.utf8))
+        try expect(post.itemType == .lost && post.titleLabel == "텀블러", "Post view decoding")
     }
 
     /// Server docs/report-block.md: five reasons in the Android dialog order, receipts as the server sends them.
@@ -270,6 +294,26 @@ struct ContractTests {
             if path == "/api/v1/chat/rooms/99" {
                 return (403, #"{"success":false,"message":"채팅방 참여자가 아닙니다."}"#)
             }
+            if path == "/api/v1/admin/reports" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"신고 목록","data":{"items":[{"id":5,"postType":"FOUND","postId":4,"status":"RECEIVED","isProcessed":false,"createdAt":"2026-11-09T01:00:00Z"}],"page":0,"size":20,"hasNext":false}}"#)
+            }
+            if path == "/api/v1/admin/reports/5" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"신고 처리 완료","data":{"id":5,"postType":"FOUND","postId":4,"status":"DISMISSED","isProcessed":true,"action":"DISMISS_REPORT","processingNote":"중복","createdAt":"2026-11-09T01:00:00Z"}}"#)
+            }
+            if path == "/api/v1/admin/users/2/suspension" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"회원 이용 제한 상태 변경","data":{"id":2,"email":"a@konkuk.ac.kr","name":"이수민","role":"USER","suspended":true,"createdAt":"2026-10-08T14:10:56"}}"#)
+            }
+            if path == "/api/v1/admin/posts/LOST/3" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"게시글 삭제 완료","data":null}"#)
+            }
+            if path == "/api/v1/admin/dashboard" {
+                captured.record(request)
+                return (403, #"{"success":false,"message":"관리자 권한이 필요합니다."}"#)
+            }
             if path == "/api/v1/chat/rooms" {
                 let page = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "page" }?.value
                 return page == "0"
@@ -347,7 +391,28 @@ struct ContractTests {
         let missingRoom = try await api.findRoom(id: 99)
         try expect(roomSeven?.postId == 4 && roomSeven?.partnerName == "이수민" && roomSeven?.unreadTotal == 1 && missingRoom == nil,
                    "Room detail decodes the partner name and unread total; forbidden rooms return nil")
-        // Reports and blocks (server docs/report-block.md).
+
+        // Admin API (server PR #59): paging query, status filter, PATCH bodies, DELETE path, 403 for non-admins.
+        let reports = try await api.adminReports(status: .received, page: 2, size: 500)
+        let reportsQuery = URLComponents(string: "http://x" + captured.last!.path + "?" + (captured.last!.query ?? ""))?.queryItems ?? []
+        try expect(captured.last!.path == "/api/v1/admin/reports" && reports.items.first?.id == 5 && !reports.hasNext
+                   && reportsQuery.contains(where: { $0.name == "status" && $0.value == "RECEIVED" })
+                   && reportsQuery.contains(where: { $0.name == "page" && $0.value == "2" })
+                   && reportsQuery.contains(where: { $0.name == "size" && $0.value == "100" }), "Report list sends status/page and clamps size to 100")
+        let processed = try await api.adminProcessReport(id: 5, action: .dismissReport, note: " 중복 ")
+        let processBody = try JSONSerialization.jsonObject(with: captured.last!.body) as! [String: Any]
+        try expect(captured.last!.method == "PATCH" && captured.last!.path == "/api/v1/admin/reports/5"
+                   && processBody["action"] as? String == "DISMISS_REPORT" && processBody["note"] as? String == "중복"
+                   && processed.completedActionLabel == "신고 반려", "Report processing PATCH body and response")
+        let suspended = try await api.adminSetSuspension(userID: 2, suspended: true, reason: "")
+        let suspensionBody = try JSONSerialization.jsonObject(with: captured.last!.body) as! [String: Any]
+        try expect(captured.last!.method == "PATCH" && suspensionBody["suspended"] as? Bool == true && suspensionBody["note"] == nil
+                   && suspensionBody["reason"] == nil && suspended.suspended, "Suspension PATCH omits a blank reason")
+        try await api.adminDeletePost(type: .lost, id: 3, note: "광고")
+        try expect(captured.last!.method == "DELETE" && captured.last!.path == "/api/v1/admin/posts/LOST/3" && captured.last!.query == "note=%EA%B4%91%EA%B3%A0",
+                   "Admin post deletion targets /admin/posts/{TYPE}/{id} with an optional note")
+        do { _ = try await api.adminDashboard(); throw TestFailure(description: "403 accepted") }
+        catch let error as APIError { try expect(error.statusCode == 403 && error.localizedDescription == "관리자 권한이 필요합니다.", "Non-admin 403 surfaces the server message") }        // Reports and blocks (server docs/report-block.md).
         let receipt = try await api.report(type: .found, id: 4, reason: .other, detail: "  ")
         let reportBody = try JSONSerialization.jsonObject(with: captured.last!.body) as! [String: Any]
         try expect(reportBody["postType"] as? String == "FOUND" && reportBody["postId"] as? Int == 4 && reportBody["reason"] as? String == "OTHER"
@@ -398,11 +463,13 @@ private final class RequestCounter {
 private struct CapturedRequest {
     let method: String
     let path: String
+    let query: String?
     let authorization: String?
     let body: Data
     init(_ request: URLRequest) {
         method = request.httpMethod ?? ""
         path = request.url?.path ?? ""
+        query = request.url?.query
         authorization = request.value(forHTTPHeaderField: "Authorization")
         var data = request.httpBody ?? Data()
         if data.isEmpty, let stream = request.httpBodyStream {

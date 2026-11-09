@@ -332,8 +332,8 @@ struct ProfileView: View {
                         }.tint(AccountColors.green).padding(.horizontal, 16).padding(.vertical, 8)
                     }.padding(.vertical, 16).background(.white, in: RoundedRectangle(cornerRadius: 10))
                         .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
-                    // Android MainNavGraph: showAdminMenu = userViewModel.me?.role == "ADMIN". The server's
-                    // /users/me carries no role yet, so the sample-data admin screens stay hidden for now.
+                    // Android MainNavGraph: showAdminMenu = userViewModel.me?.role == "ADMIN". Server PR #59
+                    // sends role/admin in /users/me; the screens call /api/v1/admin/** (AdminViews.swift).
                     if session.user?.isAdmin == true {
                         NavigationLink { AdminDashboardView() } label: {
                             HStack(spacing: 12) {

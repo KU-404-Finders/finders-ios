@@ -182,6 +182,62 @@ final class APIClient: ObservableObject {
         try await request("users/me/blocks", query: [.init(name: "page", value: String(page))], requiresLogin: true)
     }
 
+    // MARK: Admin (server PR #59, docs/admin/README.md) — ADMIN role only; the server answers 403 otherwise.
+
+    private func adminPageQuery(_ page: Int, _ size: Int, extra: [URLQueryItem] = []) -> [URLQueryItem] {
+        [URLQueryItem(name: "page", value: String(max(0, page))),
+         URLQueryItem(name: "size", value: String(min(100, max(1, size))))] + extra
+    }
+
+    func adminDashboard() async throws -> AdminDashboard { try await request("admin/dashboard", requiresLogin: true) }
+
+    /// `status` nil lists every report; the server pages by `page`/`size` (max 100) and returns `hasNext`.
+    func adminReports(status: AdminReportStatus? = nil, page: Int = 0, size: Int = 20) async throws -> AdminPage<AdminReport> {
+        let extra = status.map { [URLQueryItem(name: "status", value: $0.rawValue)] } ?? []
+        return try await request("admin/reports", query: adminPageQuery(page, size, extra: extra), requiresLogin: true)
+    }
+
+    func adminReport(id: Int64) async throws -> AdminReport { try await request("admin/reports/\(id)", requiresLogin: true) }
+
+    /// Repeating the same action is a no-op on the server; a different action on a processed report is 409.
+    func adminProcessReport(id: Int64, action: AdminReportAction, note: String? = nil) async throws -> AdminReport {
+        struct Body: Encodable { let action: String; let note: String? }
+        let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (trimmed ?? "").count <= 1000 else { throw APIError.validation("처리 메모는 1000자 이하여야 합니다.") }
+        return try await request("admin/reports/\(id)", method: "PATCH",
+            body: try encoder.encode(Body(action: action.rawValue, note: trimmed?.isEmpty == false ? trimmed : nil)), requiresLogin: true)
+    }
+
+    func adminUsers(keyword: String? = nil, page: Int = 0, size: Int = 20) async throws -> AdminPage<AdminUser> {
+        let trimmed = keyword?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard trimmed.count <= 100 else { throw APIError.validation("검색어는 100자 이하여야 합니다.") }
+        let extra = trimmed.isEmpty ? [] : [URLQueryItem(name: "keyword", value: trimmed)]
+        return try await request("admin/users", query: adminPageQuery(page, size, extra: extra), requiresLogin: true)
+    }
+
+    func adminUser(id: Int64) async throws -> AdminUser { try await request("admin/users/\(id)", requiresLogin: true) }
+
+    /// The server refuses to suspend the caller or another ADMIN (403).
+    func adminSetSuspension(userID: Int64, suspended: Bool, reason: String? = nil) async throws -> AdminUser {
+        struct Body: Encodable { let suspended: Bool; let reason: String? }
+        let trimmed = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (trimmed ?? "").count <= 1000 else { throw APIError.validation("사유는 1000자 이하여야 합니다.") }
+        return try await request("admin/users/\(userID)/suspension", method: "PATCH",
+            body: try encoder.encode(Body(suspended: suspended, reason: trimmed?.isEmpty == false ? trimmed : nil)), requiresLogin: true)
+    }
+
+    /// Includes resolved posts, unlike the public boards.
+    func adminPosts(type: ItemType, page: Int = 0, size: Int = 20) async throws -> AdminPage<AdminPost> {
+        try await request("admin/posts", query: adminPageQuery(page, size, extra: [URLQueryItem(name: "postType", value: type.rawValue.uppercased())]),
+                          requiresLogin: true)
+    }
+
+    func adminDeletePost(type: ItemType, id: Int64, note: String? = nil) async throws {
+        let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let query = trimmed.isEmpty ? [] : [URLQueryItem(name: "note", value: trimmed)]
+        try await requestVoid("admin/posts/\(type.rawValue.uppercased())/\(id)", method: "DELETE", query: query, requiresLogin: true)
+    }
+
     // MARK: Push devices (server PR #53, docs/push-notifications.md)
 
     /// Registers or refreshes this installation for the logged-in user. The identifier is the Firebase

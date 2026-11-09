@@ -77,6 +77,12 @@ services:
       FINDERS_AI_ENABLED: 'true'
       FINDERS_FEATURES_RETRY_DELAY_SECONDS: '5'
       CHAT_ALLOWED_ORIGINS: http://localhost:18081,http://127.0.0.1:18081
+      # Local-only administrator (server PR #59, docs/admin/README.md). Created once at startup when
+      # enabled; the e-mail must not belong to an existing regular user. Not a production credential.
+      ADMIN_BOOTSTRAP_ENABLED: ${FINDERS_IOS_ADMIN_BOOTSTRAP:-false}
+      ADMIN_BOOTSTRAP_EMAIL: finders.admin@konkuk.ac.kr
+      ADMIN_BOOTSTRAP_NAME: 로컬 관리자
+      ADMIN_BOOTSTRAP_PASSWORD: finders-admin-2026
     volumes:
       - ./.runtime/server.jar:/app/server.jar:ro
       - uploads:/app/uploads

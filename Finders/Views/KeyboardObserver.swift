@@ -8,6 +8,8 @@ final class KeyboardObserver: ObservableObject {
     /// Points the keyboard covers above the window's bottom safe area; 0 when hidden or hardware-only.
     @Published private(set) var height: CGFloat = 0
     @Published private(set) var animation: Animation = .easeOut(duration: 0.25)
+    /// Length of the system keyboard animation; layout settles only after it, so follow-up scrolls wait this long.
+    @Published private(set) var duration: Double = 0.25
     private var observers: [NSObjectProtocol] = []
 
     init() {
@@ -24,6 +26,7 @@ final class KeyboardObserver: ObservableObject {
 
     private func apply(_ info: [AnyHashable: Any]?, hiding: Bool) {
         let duration = info?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        self.duration = duration
         let curveValue = info?[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int ?? 7
         animation = curveValue == UIView.AnimationCurve.linear.rawValue ? .linear(duration: duration) : .easeOut(duration: duration)
         guard !hiding, let frame = (info?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,

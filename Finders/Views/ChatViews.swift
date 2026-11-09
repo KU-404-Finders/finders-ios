@@ -265,9 +265,18 @@ private struct ChatConversationView: View {
                         .onChange(of: composerFocused) { _, focused in
                             if focused { proxy.scrollTo("latest-message", anchor: .bottom) }
                         }
-                        // The list shrinks as the keyboard rises; keep the newest message in view.
-                        .onChange(of: keyboard.height) { _, _ in
+                        // The list shrinks as the keyboard rises. A single scrollTo runs against the old, taller
+                        // layout and ends up one keyboard height short, so scroll now and again once the
+                        // keyboard animation has finished and the final frame is known.
+                        .onChange(of: keyboard.height) { _, height in
+                            guard height > 0 else { return }
                             withAnimation(keyboard.animation) { proxy.scrollTo("latest-message", anchor: .bottom) }
+                            let settle = keyboard.duration
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .seconds(settle + 0.05))
+                                var transaction = Transaction(); transaction.disablesAnimations = true
+                                withTransaction(transaction) { proxy.scrollTo("latest-message", anchor: .bottom) }
+                            }
                         }
                 }
             }
