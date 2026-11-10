@@ -70,6 +70,18 @@ struct ContractTests {
                    "Instant is shown in Korea time; LocalDateTime as sent")
         try expect(AdminReportAction.allCases.map(\.rawValue) == ["DISMISS_REPORT", "DELETE_POST", "SUSPEND_USER"]
                    && AdminReportStatus.allCases.map(\.rawValue) == ["RECEIVED", "DISMISSED", "ACTION_TAKEN"], "Admin enums match the server")
+        let audits = try JSONDecoder().decode(AdminPage<AdminAudit>.self, from: Data(#"{"items":[{"id":3,"adminId":6,"action":"RESTORE_USER","targetType":"USER","targetId":2,"postType":null,"note":null,"createdAt":"2026-11-09T05:18:30Z"},{"id":2,"adminId":6,"action":"DELETE_POST","targetType":"POST","targetId":9,"postType":"LOST","note":"광고","createdAt":"2026-11-09T05:18:00Z"},{"id":1,"adminId":6,"action":"FUTURE_ACTION","targetType":"REPORT","targetId":1,"createdAt":"2026-11-09T05:16:00Z"}],"page":0,"size":20,"hasNext":false}"#.utf8)).items
+        try expect(audits.map(\.actionLabel) == ["이용 제한 해제", "게시글 삭제", "FUTURE_ACTION"]
+                   && audits.map(\.targetLabel) == ["회원 #2", "분실물 게시글 #9", "신고 #1"], "Audit rows get Korean labels; unknown actions fall back to the raw code")
+        // Blocked-user names are remembered per account on the device because the block list only has ids.
+        let suite = "finders.contract.blocked.\(UUID().uuidString)"
+        let blockedDefaults = UserDefaults(suiteName: suite)!
+        defer { blockedDefaults.removePersistentDomain(forName: suite) }
+        let mine = BlockedUserNames(accountID: 3, defaults: blockedDefaults), other = BlockedUserNames(accountID: 4, defaults: blockedDefaults)
+        mine.remember(" 이수민 ", for: 2); mine.remember("  ", for: 5)
+        try expect(mine.displayName(for: 2) == "이수민" && mine.displayName(for: 5) == "사용자 #5" && other.name(for: 2) == nil, "Names are trimmed, blank names ignored, accounts kept apart")
+        mine.forget(2)
+        try expect(mine.name(for: 2) == nil, "Unblocking forgets the remembered name")
         let dashboard = try JSONDecoder().decode(AdminDashboard.self, from: Data(#"{"pendingReportCount":3,"userCount":10,"lostPostCount":4,"foundPostCount":8}"#.utf8))
         try expect(dashboard.pendingReportCount == 3 && dashboard.foundPostCount == 8, "Dashboard decoding")
         let user = try JSONDecoder().decode(AdminUser.self, from: Data(#"{"id":2,"email":"a@konkuk.ac.kr","name":"이수민","role":"USER","suspended":true,"suspensionReason":"광고","suspendedAt":"2026-11-09T01:00:00Z","createdAt":"2026-10-08T14:10:56"}"#.utf8))
@@ -310,6 +322,18 @@ struct ContractTests {
                 captured.record(request)
                 return (200, #"{"success":true,"message":"게시글 삭제 완료","data":null}"#)
             }
+            if path == "/api/v1/admin/audit-logs" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"관리자 작업 이력","data":{"items":[{"id":1,"adminId":6,"action":"DISMISS_REPORT","targetType":"REPORT","targetId":1,"createdAt":"2026-11-09T05:16:00Z"}],"page":1,"size":20,"hasNext":true}}"#)
+            }
+            if path == "/api/v1/users/me/blocks" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"내 차단 목록","data":[{"blockedUserId":2,"createdAt":"2026-10-27T08:00:00Z"}]}"#)
+            }
+            if path == "/api/v1/users/2/block" && request.httpMethod == "DELETE" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"차단 해제","data":null}"#)
+            }
             if path == "/api/v1/admin/dashboard" {
                 captured.record(request)
                 return (403, #"{"success":false,"message":"관리자 권한이 필요합니다."}"#)
@@ -411,6 +435,14 @@ struct ContractTests {
         try await api.adminDeletePost(type: .lost, id: 3, note: "광고")
         try expect(captured.last!.method == "DELETE" && captured.last!.path == "/api/v1/admin/posts/LOST/3" && captured.last!.query == "note=%EA%B4%91%EA%B3%A0",
                    "Admin post deletion targets /admin/posts/{TYPE}/{id} with an optional note")
+        let auditPage = try await api.adminAuditLogs(page: 1)
+        try expect(captured.last!.method == "GET" && captured.last!.path == "/api/v1/admin/audit-logs" && captured.last!.query == "page=1&size=20"
+                   && auditPage.hasNext && auditPage.items.first?.actionLabel == "신고 반려", "Audit log paging")
+        // Block list and unblock (마이페이지 → 차단한 사용자).
+        let blocked = try await api.blockedUsers(page: 0)
+        try expect(captured.last!.path == "/api/v1/users/me/blocks" && captured.last!.query == "page=0" && blocked.map(\.blockedUserId) == [2], "Block list request")
+        try await api.unblock(userID: 2)
+        try expect(captured.last!.method == "DELETE" && captured.last!.path == "/api/v1/users/2/block" && captured.last!.authorization == "Bearer new", "Unblock targets the user id")
         do { _ = try await api.adminDashboard(); throw TestFailure(description: "403 accepted") }
         catch let error as APIError { try expect(error.statusCode == 403 && error.localizedDescription == "관리자 권한이 필요합니다.", "Non-admin 403 surfaces the server message") }        // Reports and blocks (server docs/report-block.md).
         let receipt = try await api.report(type: .found, id: 4, reason: .other, detail: "  ")

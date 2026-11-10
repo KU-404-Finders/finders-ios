@@ -51,7 +51,7 @@ struct AdminDashboardView: View {
     @State private var dashboard: AdminDashboard?
     @State private var error: String?
     @State private var destination: Destination?
-    private enum Destination: Hashable { case reports, users, posts }
+    private enum Destination: Hashable { case reports, users, posts, audits }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -74,6 +74,9 @@ struct AdminDashboardView: View {
                         menuCard(title: "게시글 관리", description: "등록된 분실물·습득물 게시글을 관리합니다.",
                                  countText: dashboard.map { "분실 \($0.lostPostCount) · 습득 \($0.foundPostCount)" })
                     }
+                    Button { destination = .audits } label: {
+                        menuCard(title: "관리자 작업 이력", description: "관리자 처리 및 삭제 작업의 이력을 확인합니다.")
+                    }
                 }.buttonStyle(.plain).padding(20)
             }.refreshable { await load() }
         }.background(AdminColor.screenGray).toolbar(.hidden, for: .navigationBar).toolbar(.hidden, for: .tabBar)
@@ -84,6 +87,7 @@ struct AdminDashboardView: View {
                 case .reports: AdminReportListView()
                 case .users: AdminUserListView()
                 case .posts: AdminPostListView()
+                case .audits: AdminAuditLogView()
                 }
             }
     }
@@ -589,6 +593,70 @@ struct AdminPostListView: View {
             try await session.client.adminDeletePost(type: post.itemType ?? type, id: post.id)
             posts.removeAll { $0.id == post.id }; error = nil; deleting = nil
         } catch is CancellationError {} catch { self.error = error.localizedDescription; deleting = nil }
+    }
+}
+
+// MARK: - Audit log
+
+/// Android AdminAuditLogScreen: action, target, optional note and time, newest first.
+struct AdminAuditLogView: View {
+    @EnvironmentObject private var session: AppSession
+    @State private var audits: [AdminAudit] = []
+    @State private var page = 0
+    @State private var hasNext = false
+    @State private var loading = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            AndroidBackBar(title: "관리자 작업 이력")
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("작업 이력").finderFont(20, .bold).foregroundStyle(AdminColor.ink)
+                        Text("신고 처리, 이용 제한, 게시글 삭제 기록입니다.").finderFont(13).foregroundStyle(AdminColor.textGray)
+                    }
+                    if let error, audits.isEmpty { AdminMessage(text: error) { Task { await load(reset: true) } } }
+                    else if !loading && audits.isEmpty { AdminMessage(text: "작업 이력이 없습니다.") }
+                    ForEach(audits) { audit in auditCard(audit) }
+                    if hasNext { Color.clear.frame(height: 1).onAppear { Task { await load(reset: false) } } }
+                    if loading { ProgressView().tint(AdminColor.deepGreen).frame(maxWidth: .infinity).padding(.vertical, 12) }
+                }.padding(.horizontal, 20).padding(.vertical, 18)
+            }.refreshable { await load(reset: true) }
+        }.background(AdminColor.screenGray).toolbar(.hidden, for: .navigationBar).toolbar(.hidden, for: .tabBar)
+            .task { await load(reset: true) }
+    }
+
+    @MainActor private func load(reset: Bool) async {
+        guard reset || (!loading && hasNext) else { return }
+        loading = true; defer { loading = false }
+        let nextPage = reset ? 0 : page + 1
+        do {
+            let result = try await session.client.adminAuditLogs(page: nextPage)
+            if reset { audits = result.items } else {
+                let existing = Set(audits.map(\.id))
+                audits.append(contentsOf: result.items.filter { !existing.contains($0.id) })
+            }
+            page = nextPage; hasNext = result.hasNext; error = nil
+        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+    }
+
+    private func auditCard(_ audit: AdminAudit) -> some View {
+        AdminCard {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(audit.actionLabel).finderFont(15, .bold)
+                        .foregroundStyle(audit.action == "DELETE_POST" || audit.action == "SUSPEND_USER" ? AdminColor.red : AdminColor.ink)
+                    Spacer()
+                    Text(AdminDate.display(audit.createdAt)).finderFont(11).foregroundStyle(AdminColor.textGray)
+                }
+                Text([audit.targetLabel, audit.adminId.map { "관리자 #\($0)" }].compactMap { $0 }.joined(separator: " · "))
+                    .finderFont(12).foregroundStyle(AdminColor.textGray)
+                if let note = audit.note.nonBlank {
+                    Text(note).finderFont(13).foregroundStyle(Color(hex: 0x444444)).lineSpacing(3)
+                }
+            }
+        }
     }
 }
 

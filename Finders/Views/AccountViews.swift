@@ -332,6 +332,18 @@ struct ProfileView: View {
                         }.tint(AccountColors.green).padding(.horizontal, 16).padding(.vertical, 8)
                     }.padding(.vertical, 16).background(.white, in: RoundedRectangle(cornerRadius: 10))
                         .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+                    // Blocks made from a post's ⋮ menu are listed and lifted here (server PR #52:
+                    // GET /users/me/blocks, DELETE /users/{id}/block). Android has the API but no screen yet.
+                    NavigationLink { BlockedUsersView() } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("차단한 사용자").font(accountFont(16, "Bold")).foregroundStyle(Color(white: 34 / 255))
+                                Text("차단한 사용자를 확인하고 차단을 해제합니다.").font(accountFont(12)).foregroundStyle(Color(white: 136 / 255))
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(AccountColors.green)
+                        }.padding(18).background(.white, in: RoundedRectangle(cornerRadius: 10))
+                            .shadow(color: .black.opacity(0.06), radius: 1, y: 1).contentShape(RoundedRectangle(cornerRadius: 10))
+                    }.buttonStyle(.plain)
                     // Android MainNavGraph: showAdminMenu = userViewModel.me?.role == "ADMIN". Server PR #59
                     // sends role/admin in /users/me; the screens call /api/v1/admin/** (AdminViews.swift).
                     if session.user?.isAdmin == true {
@@ -424,6 +436,97 @@ struct ProfileView: View {
             do { try await session.withdraw(); AccountTransitions.shared.didWithdraw = true }
             catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+/// 마이페이지 → 차단한 사용자: the caller's block list with a confirm-then-unblock action.
+private struct BlockedUsersView: View {
+    @EnvironmentObject private var session: AppSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var blocks: [BlockReceipt] = []
+    @State private var page = 0
+    @State private var hasMore = false
+    @State private var loading = true
+    @State private var error: String?
+    @State private var target: BlockReceipt?
+    @State private var working = false
+    private static let pageSize = 50   // server page size for /users/me/blocks
+
+    private var names: BlockedUserNames? { session.user.map { BlockedUserNames(accountID: $0.id) } }
+    private func name(_ block: BlockReceipt) -> String { names?.displayName(for: block.blockedUserId) ?? "사용자 #\(block.blockedUserId)" }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            AccountBackBar(title: "차단한 사용자") { dismiss() }
+            if loading && blocks.isEmpty {
+                accountStateText("불러오는 중입니다.", color: Color(white: 119 / 255))
+            } else if let error, blocks.isEmpty {
+                accountStateText(error, color: Color(red: 179 / 255, green: 38 / 255, blue: 30 / 255))
+            } else if blocks.isEmpty {
+                accountStateText("차단한 사용자가 없습니다.", color: Color(white: 119 / 255))
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        Text("차단을 해제하면 그 사용자의 게시글이 다시 보이고 서로 채팅할 수 있습니다.")
+                            .font(accountFont(12)).foregroundStyle(Color(white: 136 / 255)).lineSpacing(3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let error { Text(error).font(accountFont(12)).foregroundStyle(AccountColors.error).frame(maxWidth: .infinity, alignment: .leading) }
+                        ForEach(blocks) { block in row(block) }
+                        if hasMore { Color.clear.frame(height: 1).onAppear { Task { await load(reset: false) } } }
+                    }.padding(.horizontal, 20).padding(.vertical, 18)
+                }.refreshable { await load(reset: true) }
+            }
+        }.background(AccountColors.canvas).foregroundStyle(.black).toolbar(.hidden, for: .navigationBar)
+            .navigationBarBackButtonHidden().task { await load(reset: true) }
+            .fullScreenCover(item: $target) { block in
+                AccountDialog(title: "차단을 해제하시겠습니까?",
+                              message: "\(name(block)) 님의 게시글이 다시 보이고\n서로 채팅할 수 있게 됩니다.",
+                              actionTitle: "차단 해제", actionColor: AccountColors.green,
+                              onCancel: { target = nil }) {
+                    target = nil
+                    Task { await unblock(block) }
+                }.presentationBackground(.clear)
+            }
+    }
+
+    private func row(_ block: BlockReceipt) -> some View {
+        HStack(spacing: 12) {
+            FinderAvatar(systemName: "person.fill", diameter: 40, muted: true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name(block)).font(accountFont(15, "Bold")).foregroundStyle(Color(white: 34 / 255)).lineLimit(1)
+                Text("차단일 \(AdminDate.display(block.createdAt))").font(accountFont(11)).foregroundStyle(Color(white: 136 / 255))
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Button { target = block } label: {
+                Text("차단 해제").font(accountFont(12, "Bold")).foregroundStyle(AccountColors.green)
+                    .padding(.horizontal, 12).frame(height: 32)
+                    .overlay(Capsule().stroke(AccountColors.green.opacity(0.6), lineWidth: 1))
+            }.buttonStyle(.plain).disabled(working)
+        }.padding(16).background(.white, in: RoundedRectangle(cornerRadius: 10))
+            .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+    }
+
+    @MainActor private func load(reset: Bool) async {
+        guard reset || hasMore else { return }
+        loading = true; defer { loading = false }
+        let nextPage = reset ? 0 : page + 1
+        do {
+            let result = try await session.client.blockedUsers(page: nextPage)
+            if reset { blocks = result } else {
+                let existing = Set(blocks.map(\.id))
+                blocks.append(contentsOf: result.filter { !existing.contains($0.id) })
+            }
+            page = nextPage; hasMore = result.count >= Self.pageSize; error = nil
+        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+    }
+
+    @MainActor private func unblock(_ block: BlockReceipt) async {
+        guard !working else { return }
+        working = true; defer { working = false }
+        do {
+            try await session.client.unblock(userID: block.blockedUserId)
+            names?.forget(block.blockedUserId)
+            blocks.removeAll { $0.id == block.id }; error = nil
+        } catch is CancellationError {} catch { self.error = error.localizedDescription }
     }
 }
 

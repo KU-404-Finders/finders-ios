@@ -238,6 +238,11 @@ final class APIClient: ObservableObject {
         try await requestVoid("admin/posts/\(type.rawValue.uppercased())/\(id)", method: "DELETE", query: query, requiresLogin: true)
     }
 
+    /// Newest first; every report decision, suspension change and admin post deletion leaves one row.
+    func adminAuditLogs(page: Int = 0, size: Int = 20) async throws -> AdminPage<AdminAudit> {
+        try await request("admin/audit-logs", query: adminPageQuery(page, size), requiresLogin: true)
+    }
+
     // MARK: Push devices (server PR #53, docs/push-notifications.md)
 
     /// Registers or refreshes this installation for the logged-in user. The identifier is the Firebase

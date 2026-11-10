@@ -426,7 +426,12 @@ struct ItemDetailView: View {
         guard !busy, !session.isDemo else { return }
         guard let userID = item.userId else { moderationError = "작성자 정보를 확인할 수 없습니다."; return }
         busy = true; moderationError = nil; defer { busy = false }
-        do { _ = try await session.client.block(userID: userID); moderationDialog = .blockDone }
+        do {
+            _ = try await session.client.block(userID: userID)
+            // The block list only returns ids; keep the name for 마이페이지 → 차단한 사용자.
+            if let me = session.user?.id { BlockedUserNames(accountID: me).remember(item.userName, for: userID) }
+            moderationDialog = .blockDone
+        }
         catch is CancellationError {} catch { moderationError = detailRequestError(error) }
     }
     @MainActor private func markReturned() async {

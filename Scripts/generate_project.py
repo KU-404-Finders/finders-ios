@@ -21,7 +21,7 @@ FIREBASE_URL = 'https://github.com/firebase/firebase-ios-sdk.git'
 FIREBASE_MIN_VERSION = '13.0.0'
 FIREBASE_PRODUCTS = ['FirebaseMessaging', 'FirebaseInstallations']
 MARKETING_VERSION = '1.0.1'   # Android versionName 1.0.1
-BUILD_NUMBER = '4'            # TestFlight 1.0.1 (4): 관리자 API 연결·채팅 키보드 수정. Android versionCode는 2
+BUILD_NUMBER = '5'            # TestFlight 1.0.1 (5): 관리자 작업 이력·차단 해제. Android versionCode는 3(1.0.2)
 
 def uid(value):
     return hashlib.sha1(value.encode()).hexdigest()[:24].upper()

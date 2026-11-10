@@ -48,3 +48,35 @@ struct BlockReceipt: Decodable, Identifiable, Hashable {
     let createdAt: String
     var id: Int64 { blockedUserId }
 }
+
+/// The block list (`GET /api/v1/users/me/blocks`) carries only user ids, and a blocked author's posts
+/// and rooms are hidden by the server, so the name cannot be looked up afterwards. The name shown in
+/// the post at the moment of blocking is remembered on this device, per signed-in account. Blocks made
+/// on another device (or before this build) fall back to "사용자 #id".
+struct BlockedUserNames {
+    private let defaults: UserDefaults
+    private let key: String
+
+    init(accountID: Int64, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        key = "finders.blockedUserNames.\(accountID)"
+    }
+
+    private var stored: [String: String] { defaults.dictionary(forKey: key) as? [String: String] ?? [:] }
+
+    func name(for userID: Int64) -> String? { stored[String(userID)] }
+
+    func displayName(for userID: Int64) -> String { name(for: userID) ?? "사용자 #\(userID)" }
+
+    func remember(_ name: String?, for userID: Int64) {
+        guard let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return }
+        var names = stored; names[String(userID)] = trimmed
+        defaults.set(names, forKey: key)
+    }
+
+    func forget(_ userID: Int64) {
+        var names = stored
+        guard names.removeValue(forKey: String(userID)) != nil else { return }
+        defaults.set(names, forKey: key)
+    }
+}

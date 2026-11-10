@@ -121,6 +121,37 @@ struct AdminPost: Decodable, Identifiable, Hashable {
     var titleLabel: String { title.nonBlank ?? "제목 없음" }
 }
 
+/// `AdminDtos.AuditView` (`GET /api/v1/admin/audit-logs`). The server writes `action` as
+/// DISMISS_REPORT / DELETE_POST / SUSPEND_USER / RESTORE_USER and `targetType` as REPORT / USER / POST.
+struct AdminAudit: Decodable, Identifiable, Hashable {
+    let id: Int64
+    let adminId: Int64?
+    let action: String
+    let targetType: String?
+    let targetId: Int64?
+    let postType: String?
+    let note: String?
+    let createdAt: String?
+
+    var actionLabel: String {
+        switch action {
+        case "RESTORE_USER": return "이용 제한 해제"
+        default: return AdminReportAction(rawValue: action)?.label ?? action
+        }
+    }
+    var targetLabel: String {
+        let kind: String
+        switch targetType?.uppercased() {
+        case "REPORT": kind = "신고"
+        case "USER": kind = "회원"
+        case "POST":
+            switch postType?.uppercased() { case "LOST": kind = "분실물 게시글"; case "FOUND": kind = "습득물 게시글"; default: kind = "게시글" }
+        default: kind = targetType ?? "대상"
+        }
+        return targetId.map { "\(kind) #\($0)" } ?? kind
+    }
+}
+
 enum AdminDate {
     /// "2026.09.22 18:30" like the Android admin cards; falls back to the raw prefix.
     static func display(_ value: String?) -> String {
