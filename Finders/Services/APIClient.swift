@@ -8,13 +8,15 @@ enum APIError: LocalizedError {
     case invalidFields(String, [String: String], Int)
     /// HTTP 429 with the server's `Retry-After` seconds.
     case rateLimited(String, Int)
+    /// The server build does not have this endpoint (a feature that is switched on per deployment).
+    case unsupported(String)
     var errorDescription: String? {
         switch self {
         case .invalidURL: return "서버와 연결할 수 없습니다. 잠시 후 다시 시도해주세요."
         case .loginRequired: return "로그인이 필요합니다."
         case .invalidResponse: return "오류가 발생했습니다."
         case .validation(let message), .server(let message, _), .connection(let message),
-             .invalidFields(let message, _, _), .rateLimited(let message, _): return message
+             .invalidFields(let message, _, _), .rateLimited(let message, _), .unsupported(let message): return message
         }
     }
     var statusCode: Int? {
@@ -23,6 +25,10 @@ enum APIError: LocalizedError {
         case .rateLimited: return 429
         default: return nil
         }
+    }
+    var isUnsupported: Bool {
+        if case .unsupported = self { return true }
+        return false
     }
     var fieldErrors: [String: String] {
         if case .invalidFields(_, let fields, _) = self { return fields }
@@ -241,6 +247,65 @@ final class APIClient: ObservableObject {
     /// Newest first; every report decision, suspension change and admin post deletion leaves one row.
     func adminAuditLogs(page: Int = 0, size: Int = 20) async throws -> AdminPage<AdminAudit> {
         try await request("admin/audit-logs", query: adminPageQuery(page, size), requiresLogin: true)
+    }
+
+    // MARK: Notification inbox and settings (server PR #61, docs/notification-inbox.md)
+
+    /// First page: no cursor. Next pages: the first page's `snapshotSequence` plus `nextBeforeSequence`.
+    func notifications(limit: Int = 20, snapshot: Int64? = nil, before: Int64? = nil) async throws -> InboxPage {
+        guard (snapshot == nil) == (before == nil) else { throw APIError.invalidURL }
+        var query = [URLQueryItem(name: "limit", value: String(min(100, max(1, limit))))]
+        if let snapshot, let before {
+            query.append(.init(name: "snapshotSequence", value: String(snapshot)))
+            query.append(.init(name: "beforeSequence", value: String(before)))
+        }
+        return try await inbox { try await self.request("notifications", query: query, requiresLogin: true) }
+    }
+
+    /// Number of chat rooms with unread notifications, not the number of messages.
+    func unreadNotificationCount() async throws -> Int {
+        struct Count: Decodable { let count: Int }
+        let result: Count = try await inbox { try await self.request("notifications/unread-count", requiresLogin: true) }
+        return max(0, result.count)
+    }
+
+    /// Reads the selected unread group (the whole room up to that row). 404 when the row is not visible.
+    func markNotificationRead(id: String) async throws {
+        guard UUID(uuidString: id) != nil else { throw APIError.invalidURL }
+        try await inbox { try await self.requestVoid("notifications/\(id)/read", method: "PATCH", requiresLogin: true) }
+    }
+
+    /// `through` is the `snapshotSequence` the user saw, so notifications created later stay unread.
+    @discardableResult
+    func markAllNotificationsRead(through: Int64) async throws -> Int {
+        struct Updated: Decodable { let updated: Int }
+        let body = try encoder.encode(["throughSequence": through])
+        let result: Updated = try await inbox {
+            try await self.request("notifications/read-all", method: "PATCH", body: body, requiresLogin: true)
+        }
+        return result.updated
+    }
+
+    func notificationSettings() async throws -> NotificationSettings {
+        try await inbox { try await self.request("users/me/notification-settings", requiresLogin: true) }
+    }
+
+    /// Sends only the changed fields and returns the full settings after the change.
+    func updateNotificationSettings(_ patch: NotificationSettingsPatch) async throws -> NotificationSettings {
+        let body = try encoder.encode(patch)
+        return try await inbox {
+            try await self.request("users/me/notification-settings", method: "PATCH", body: body, requiresLogin: true)
+        }
+    }
+
+    /// A server without the notification mode has no such route: Spring answers 404, and this
+    /// server's catch-all handler turns the missing route into HTTP 500 "NoResourceFoundException".
+    private func inbox<T>(_ work: () async throws -> T) async throws -> T {
+        do { return try await work() }
+        catch APIError.server(let message, let status) where status == 404 && message.contains("HTTP 404")
+            || status == 500 && message.contains("NoResourceFoundException") {
+            throw APIError.unsupported("이 서버는 아직 알림함을 지원하지 않습니다. 서버가 업데이트되면 이용할 수 있습니다.")
+        }
     }
 
     // MARK: Push devices (server PR #53, docs/push-notifications.md)

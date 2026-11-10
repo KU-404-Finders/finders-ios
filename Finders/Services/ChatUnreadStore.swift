@@ -15,19 +15,40 @@ final class ChatUnreadStore: ObservableObject {
     }
     /// Incremented when a chat notification arrives while the app is running, so open screens reload.
     @Published private(set) var arrivals = 0
+    /// Chat rooms with unread inbox notifications (server PR #61), shown on the bell in the top bars.
+    @Published private(set) var inboxUnread = 0
     private weak var api: APIClient?
     private var refreshTask: Task<Void, Never>?
+    private var inboxTask: Task<Void, Never>?
+    /// False once the server said it has no inbox, so later refreshes do not keep asking it.
+    private var inboxSupported = true
 
     /// Called by the chat list whenever it has a fresh page 0.
     func apply(rooms: [ChatRoom]) {
         total = rooms.reduce(0) { $0 + $1.unreadTotal }
+        refreshInbox()
+    }
+
+    /// Re-reads the bell count; also called by the inbox after it marks rows read.
+    func refreshInbox() {
+        guard let api, inboxSupported else { return }
+        inboxTask?.cancel()
+        inboxTask = Task { [weak self] in
+            do {
+                let count = try await api.unreadNotificationCount()
+                guard !Task.isCancelled else { return }
+                self?.inboxUnread = count
+            } catch let error as APIError where error.isUnsupported {
+                self?.inboxSupported = false; self?.inboxUnread = 0
+            } catch {}
+        }
     }
 
     /// Logged out: no client to refresh with, nothing unread to show.
     func clear() {
-        refreshTask?.cancel()
+        refreshTask?.cancel(); inboxTask?.cancel()
         api = nil
-        total = 0
+        total = 0; inboxUnread = 0; inboxSupported = true
     }
 
     /// Refreshes from the server; overlapping calls collapse into the latest one.

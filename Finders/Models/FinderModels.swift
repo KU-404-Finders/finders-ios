@@ -129,6 +129,13 @@ enum ItemCategory {
         ]
         return aliases.first(where: { entry in entry.1.contains(where: kind.localizedCaseInsensitiveContains) })?.0 ?? kind
     }
+    /// Board filter: free-text kinds are matched through `canonical`; "기타" collects every kind that
+    /// maps to none of the named categories.
+    static func matches(kind: String, category: String) -> Bool {
+        let resolved = canonical(kind)
+        if category == "기타" { return !all.dropLast().contains(resolved) }
+        return resolved == category
+    }
     static func symbol(for kind: String) -> String {
         if kind.contains("이어") || kind.contains("에어팟") { return "airpodspro" }
         if kind.contains("전자") || kind.contains("휴대") || kind.contains("기기") { return "headphones" }

@@ -55,6 +55,9 @@ struct ContractTests {
         try adminContracts()
         try moderationContracts()
         try notificationContracts()
+        try inboxContracts()
+        try inboxDeletionContracts()
+        try categoryFilterContracts()
         try passwordResetContracts()
     }
 
@@ -121,6 +124,92 @@ struct ContractTests {
                    "Comment, match and post notifications keep separate slots per post")
         try expect(NotificationTarget.chat(roomID: 3).tag(kind: "CHAT") == "CHAT_3", "Chat notifications replace per room")
         try expect(NotificationTarget(userInfo: post.userInfo) == post && post.userInfo["postType"] == "FOUND", "Local notification payload round-trips")
+    }
+
+    /// Server PR #61 docs/notification-inbox.md: inbox rows, paging cursor, settings and the PATCH body.
+    static func inboxContracts() throws {
+        let page = try JSONDecoder().decode(InboxPage.self, from: Data(#"{"items":[{"id":"bb2cd3b6-a030-442a-bc09-90be0202b1db","type":"CHAT","roomId":6,"messageId":35,"title":"김건우 · 공학관 로지텍 마우스 찾습니다","body":"혹시 비슷한 물건을 보셨나요?","sequence":4,"createdAt":"2026-11-10T12:21:07.538945Z","readAt":null,"unreadMessages":3},{"id":"74969c13-acf5-4428-b862-31adee91fc08","type":"CHAT","roomId":5,"messageId":34,"title":" ","body":null,"sequence":3,"createdAt":"2026-11-10T12:21:06Z","readAt":"2026-11-10T12:23:00.1Z","unreadMessages":0},{"id":"00000000-0000-0000-0000-000000000001","type":"COMMENT","roomId":null,"messageId":null,"sequence":1}],"snapshotSequence":4,"nextBeforeSequence":1}"#.utf8))
+        let unread = page.items[0], read = page.items[1], future = page.items[2]
+        try expect(page.snapshotSequence == 4 && page.nextBeforeSequence == 1 && page.items.count == 3, "Inbox page keeps the snapshot and the next cursor")
+        try expect(unread.isUnread && unread.unreadLabel == "새 메시지 3개" && unread.target == .chat(roomID: 6) && unread.symbolName == "bubble.left.fill",
+                   "An unread chat row stands for the room and opens it")
+        try expect(!read.isUnread && read.unreadLabel == nil && read.titleLabel == "새 알림" && read.bodyLabel.isEmpty, "Read rows have no count; blank titles fall back")
+        try expect(future.target == nil && future.isUnread && future.symbolName == "text.bubble.fill", "A later notification kind decodes without a chat target")
+        try expect(ServerDate.parse("2026-11-10T12:21:07.538945Z") != nil
+                   && abs(ServerDate.parse("2026-11-10T12:21:07.538945Z")!.timeIntervalSince(ServerDate.parse("2026-11-10T12:21:07Z")!)) < 1,
+                   "Microsecond Instants parse as UTC")
+        let last = try JSONDecoder().decode(InboxPage.self, from: Data(#"{"items":[],"snapshotSequence":0,"nextBeforeSequence":null}"#.utf8))
+        try expect(last.items.isEmpty && last.nextBeforeSequence == nil, "A null cursor is the last page")
+        let settings = try JSONDecoder().decode(NotificationSettings.self, from: Data(#"{"chatEnabled":true,"commentEnabled":true,"similarItemEnabled":true,"similarityThreshold":0.50,"quietHours":{"enabled":false,"start":"23:00:00","end":"08:00:00","timeZone":"Asia/Seoul"}}"#.utf8))
+        try expect(settings.thresholdPercent == 50 && QuietTime.minutes(settings.quietHours.start) == 1380 && QuietTime.minutes("08:00") == 480
+                   && QuietTime.minutes("24:00") == nil && QuietTime.minutes("abc") == nil && QuietTime.string(minutes: 1410) == "23:30:00",
+                   "Settings decode; quiet times accept HH:mm and HH:mm:ss")
+        try expect(settings.patch(to: settings, timeZone: "Asia/Seoul") == nil, "No change sends nothing")
+        var edited = settings
+        edited.chatEnabled = false; edited.similarityThreshold = 0.55
+        let toggled = try expectValue(settings.patch(to: edited, timeZone: "Asia/Seoul"), "A change produces a patch")
+        let toggledJSON = String(decoding: try JSONEncoder().encode(toggled), as: UTF8.self)
+        try expect(toggled.quietHours == nil && toggled.commentEnabled == nil && toggledJSON.contains(#""chatEnabled":false"#)
+                   && toggledJSON.contains(#""similarityThreshold":0.55"#) && !toggledJSON.contains("quietHours") && !toggledJSON.contains("commentEnabled"),
+                   "The patch carries only changed fields and a two-decimal threshold: \(toggledJSON)")
+        edited = settings
+        edited.quietHours.enabled = true; edited.quietHours.start = "22:30:00"
+        let quiet = try expectValue(settings.patch(to: edited, timeZone: "America/New_York")?.quietHours, "Quiet-hours change produces a patch")
+        try expect(quiet.enabled == true && quiet.start == "22:30:00" && quiet.end == "08:00:00" && quiet.timeZone == "America/New_York",
+                   "A quiet-hours change sends both times and the device time zone")
+        edited = settings
+        edited.quietHours.enabled = true
+        let enabledOnly = try expectValue(settings.patch(to: edited, timeZone: "Asia/Seoul")?.quietHours, "Enabling quiet hours produces a patch")
+        try expect(enabledOnly.enabled == true && enabledOnly.start == nil && enabledOnly.end == nil, "Turning quiet hours on leaves the stored times alone")
+    }
+
+    /// Lost-board filter: free-text kinds fall into the compose screen's categories.
+    static func categoryFilterContracts() throws {
+        try expect(ItemCategory.matches(kind: "마우스", category: "전자기기") && ItemCategory.matches(kind: "이어폰", category: "전자기기")
+                   && ItemCategory.matches(kind: "텀블러", category: "텀블러/컵") && ItemCategory.matches(kind: "전자기기", category: "전자기기"),
+                   "Free-text and canonical kinds match their category")
+        try expect(!ItemCategory.matches(kind: "마우스", category: "우산") && !ItemCategory.matches(kind: "마우스", category: "기타"), "A kind belongs to one category only")
+        try expect(ItemCategory.matches(kind: "인형", category: "기타") && ItemCategory.matches(kind: "기타", category: "기타"), "Unrecognised kinds are listed under 기타")
+        try expect(ItemCategory.all.allSatisfy { category in ItemCategory.matches(kind: category, category: category) }, "Every category matches itself")
+    }
+
+    /// Inbox deletions live on the device because the server only marks notifications read.
+    static func inboxDeletionContracts() throws {
+        func row(_ sequence: Int64, room: Int64?, read: Bool) throws -> InboxNotification {
+            var fields: [String: Any] = ["id": "row-\(sequence)", "type": "CHAT", "messageId": 1, "title": "t", "body": "b",
+                                         "sequence": sequence, "createdAt": "2026-11-10T12:00:00Z", "unreadMessages": read ? 0 : 2]
+            if let room { fields["roomId"] = room }
+            if read { fields["readAt"] = "2026-11-10T12:01:00Z" }
+            return try JSONDecoder().decode(InboxNotification.self, from: try JSONSerialization.data(withJSONObject: fields))
+        }
+        let suite = "finders.contract.inbox.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let mine = InboxDeletions(accountID: 6, defaults: defaults), other = InboxDeletions(accountID: 7, defaults: defaults)
+        // Room 5: old read history (2, 3) and an unread group whose newest row is 9. Room 6: read row 8.
+        let loaded = [try row(9, room: 5, read: false), try row(8, room: 6, read: true), try row(3, room: 5, read: true), try row(2, room: 5, read: true)]
+        try expect(mine.visible(loaded).count == 4, "Nothing is hidden before a deletion")
+        mine.delete(loaded[0], among: loaded)
+        // After the server read, the group comes back as separate rows 9, 7 and 5 of room 5.
+        let afterRead = [try row(9, room: 5, read: true), try row(8, room: 6, read: true), try row(7, room: 5, read: true),
+                         try row(5, room: 5, read: true), try row(3, room: 5, read: true), try row(2, room: 5, read: true)]
+        try expect(mine.visible(afterRead).map(\.sequence) == [8, 3, 2], "Deleting an unread group hides all of its rows, not the room's older history or other rooms")
+        let newer = [try row(10, room: 5, read: false)]
+        try expect(mine.visible(newer).count == 1, "A later notification in the same room still appears")
+        mine.delete(afterRead[1], among: afterRead)
+        try expect(mine.visible(afterRead).map(\.sequence) == [3, 2] && other.visible(afterRead).count == 6, "A read row is hidden alone; accounts are kept apart")
+        mine.deleteAll(through: 9)
+        try expect(mine.clearedThrough == 9 && mine.visible(afterRead).isEmpty && mine.visible(newer).count == 1,
+                   "Delete-all hides everything up to the snapshot and nothing newer")
+        mine.deleteAll(through: 4)
+        try expect(mine.clearedThrough == 9, "The cleared range never shrinks")
+        let reopened = InboxDeletions(accountID: 6, defaults: defaults)
+        try expect(reopened.visible(afterRead).isEmpty, "Deletions persist across launches")
+    }
+
+    static func expectValue<T>(_ value: T?, _ description: String) throws -> T {
+        guard let value else { throw TestFailure(description: description) }
+        return value
     }
 
     /// Android PasswordResetViewModel input rules.
@@ -275,6 +364,33 @@ struct ContractTests {
         let captured = CapturedRequests()
         StubURLProtocol.handler = { request in
             let path = request.url!.path
+            // A deployment without the notification mode: the missing route surfaces as this 500.
+            if request.url!.host == "legacy-server.invalid" {
+                return (500, #"{"success":false,"message":"요청 처리 중 서버 내부 오류가 발생했습니다. [예외타입: NoResourceFoundException] [원인타입: NoResourceFoundException] [원인메시지: No static resource api/v1/notifications.]"}"#)
+            }
+            if path == "/api/v1/notifications" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"알림 조회 성공","data":{"items":[{"id":"bb2cd3b6-a030-442a-bc09-90be0202b1db","type":"CHAT","roomId":6,"messageId":35,"title":"김건우 · 지갑","body":"안녕하세요","sequence":4,"createdAt":"2026-11-10T12:21:07.538945Z","readAt":null,"unreadMessages":1}],"snapshotSequence":4,"nextBeforeSequence":null}}"#)
+            }
+            if path == "/api/v1/notifications/unread-count" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"미읽음 알림 조회 성공","data":{"count":2}}"#)
+            }
+            if path == "/api/v1/notifications/bb2cd3b6-a030-442a-bc09-90be0202b1db/read" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"알림 읽음 처리 성공","data":null}"#)
+            }
+            if path == "/api/v1/notifications/74969c13-acf5-4428-b862-31adee91fc08/read" {
+                return (404, #"{"success":false,"message":"알림을 찾을 수 없습니다."}"#)
+            }
+            if path == "/api/v1/notifications/read-all" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"알림 읽음 처리 성공","data":{"updated":3}}"#)
+            }
+            if path == "/api/v1/users/me/notification-settings" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"알림 설정","data":{"chatEnabled":false,"commentEnabled":true,"similarItemEnabled":true,"similarityThreshold":0.50,"quietHours":{"enabled":true,"start":"22:30:00","end":"08:00:00","timeZone":"Asia/Seoul"}}}"#)
+            }
             if path == "/api/v1/auth/reissue" {
                 counter.increment()
                 return (200, #"{"success":true,"message":"갱신","data":{"accessToken":"new","refreshToken":"new-refresh"}}"#)
@@ -443,6 +559,38 @@ struct ContractTests {
         try expect(captured.last!.path == "/api/v1/users/me/blocks" && captured.last!.query == "page=0" && blocked.map(\.blockedUserId) == [2], "Block list request")
         try await api.unblock(userID: 2)
         try expect(captured.last!.method == "DELETE" && captured.last!.path == "/api/v1/users/2/block" && captured.last!.authorization == "Bearer new", "Unblock targets the user id")
+        // Notification inbox and settings (server PR #61).
+        let inbox = try await api.notifications()
+        try expect(captured.last!.path == "/api/v1/notifications" && captured.last!.query == "limit=20" && inbox.items.first?.roomId == 6
+                   && captured.last!.authorization == "Bearer new", "First inbox page sends no cursor")
+        _ = try await api.notifications(limit: 500, snapshot: 4, before: 2)
+        try expect(captured.last!.query == "limit=100&snapshotSequence=4&beforeSequence=2", "Next pages send the snapshot with the cursor; limit is capped")
+        do { _ = try await api.notifications(snapshot: 4); throw TestFailure(description: "Half a cursor accepted") } catch is APIError {}
+        let unreadRooms = try await api.unreadNotificationCount()
+        try expect(unreadRooms == 2 && captured.last!.path == "/api/v1/notifications/unread-count", "Unread count request")
+        try await api.markNotificationRead(id: "bb2cd3b6-a030-442a-bc09-90be0202b1db")
+        try expect(captured.last!.method == "PATCH" && captured.last!.path.hasSuffix("/bb2cd3b6-a030-442a-bc09-90be0202b1db/read"), "Reading one notification")
+        do { try await api.markNotificationRead(id: "../users/me"); throw TestFailure(description: "Non-UUID id accepted") } catch is APIError {}
+        do { try await api.markNotificationRead(id: "74969c13-acf5-4428-b862-31adee91fc08"); throw TestFailure(description: "404 accepted") }
+        catch let error as APIError { try expect(!error.isUnsupported && error.statusCode == 404 && error.localizedDescription == "알림을 찾을 수 없습니다.", "A missing notification is not an unsupported server") }
+        let updated = try await api.markAllNotificationsRead(through: 4)
+        let readAllBody = try JSONSerialization.jsonObject(with: captured.last!.body) as! [String: Any]
+        try expect(updated == 3 && captured.last!.method == "PATCH" && readAllBody["throughSequence"] as? Int == 4 && readAllBody.count == 1, "Read-all sends the snapshot the user saw")
+        let currentSettings = try await api.notificationSettings()
+        try expect(captured.last!.method == "GET" && !currentSettings.chatEnabled && currentSettings.quietHours.enabled, "Settings request")
+        var quietPatch = NotificationSettingsPatch(chatEnabled: false)
+        quietPatch.quietHours = .init(enabled: true, start: "22:30:00", end: "08:00:00", timeZone: "Asia/Seoul")
+        _ = try await api.updateNotificationSettings(quietPatch)
+        let settingsBody = try JSONSerialization.jsonObject(with: captured.last!.body) as! [String: Any]
+        try expect(captured.last!.method == "PATCH" && settingsBody["chatEnabled"] as? Bool == false && settingsBody.count == 2
+                   && (settingsBody["quietHours"] as? [String: Any])?["start"] as? String == "22:30:00", "Settings PATCH omits untouched fields")
+        let legacyBase = "http://legacy-server.invalid:18081"
+        try store.save(AuthTokens(accessToken: "legacy", refreshToken: "legacy-refresh"), for: legacyBase)
+        let legacyAPI = APIClient(baseURL: legacyBase, session: session, tokenStore: store)
+        do { _ = try await legacyAPI.notifications(); throw TestFailure(description: "Missing route accepted") }
+        catch let error as APIError { try expect(error.isUnsupported && error.localizedDescription.contains("지원하지 않습니다"), "A server without the inbox is reported as unsupported") }
+        do { _ = try await legacyAPI.notificationSettings(); throw TestFailure(description: "Missing route accepted") }
+        catch let error as APIError { try expect(error.isUnsupported, "Settings on a server without the feature") }
         do { _ = try await api.adminDashboard(); throw TestFailure(description: "403 accepted") }
         catch let error as APIError { try expect(error.statusCode == 403 && error.localizedDescription == "관리자 권한이 필요합니다.", "Non-admin 403 surfaces the server message") }        // Reports and blocks (server docs/report-block.md).
         let receipt = try await api.report(type: .found, id: 4, reason: .other, detail: "  ")

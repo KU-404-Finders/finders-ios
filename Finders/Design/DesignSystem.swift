@@ -63,6 +63,14 @@ struct FinderMark: View {
     var body: some View { Image("img_lost_and_found_ku").resizable().scaledToFit().frame(width: size, height: size).accessibilityLabel("찾을건대 로고") }
 }
 
+/// Screen name centred on the green top bars; each screen lays its buttons over it.
+struct FinderTopBarTitle: View {
+    let title: String
+    var body: some View {
+        Text(title).finderFont(18, .bold).foregroundStyle(.white).lineLimit(1).accessibilityAddTraits(.isHeader)
+    }
+}
+
 struct SectionHeading: View {
     let title: String
     var subtitle: String? = nil
@@ -238,6 +246,45 @@ struct FinderAvatar: View {
         if let fill { return AnyShapeStyle(fill) }
         if muted { return AnyShapeStyle(Color(hex: 0xECEFEC)) }
         return AnyShapeStyle(LinearGradient(colors: [Color(hex: 0x2E8A3C), FinderTheme.green], startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+}
+
+/// iOS Settings look for 마이페이지 and 알림 설정: grouped canvas, tile icons, one-line rows.
+enum SettingsStyle {
+    static let canvas = Color(hex: 0xF2F2F7)
+    static let secondary = Color(hex: 0x8E8E93)
+    /// Corner radius of an inset-grouped section, for custom cards placed between sections:
+    /// iOS 26 rounded the groups far more than earlier versions.
+    static var groupRadius: CGFloat {
+        if #available(iOS 26.0, *) { return 24 }
+        return 10
+    }
+}
+
+/// White symbol on a rounded colour tile, like the icons in the Settings app.
+struct SettingsIcon: View {
+    let systemName: String
+    let color: Color
+    var body: some View {
+        Image(systemName: systemName).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+            .frame(width: 30, height: 30).background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+/// Row label: tile icon, title, then an optional grey value before the chevron.
+struct SettingsRow: View {
+    let icon: String
+    let color: Color
+    let title: String
+    var value: String? = nil
+    var body: some View {
+        HStack(spacing: 12) {
+            SettingsIcon(systemName: icon, color: color)
+            Text(title).finderFont(16).foregroundStyle(FinderTheme.ink).lineLimit(1)
+            Spacer(minLength: 8)
+            if let value { Text(value).finderFont(15).foregroundStyle(SettingsStyle.secondary).lineLimit(1) }
+        }
     }
 }
 

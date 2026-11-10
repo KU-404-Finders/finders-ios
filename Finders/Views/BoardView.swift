@@ -8,6 +8,8 @@ struct BoardView: View {
     let onProfile: () -> Void
     @State private var posts: [FinderItem] = []
     @State private var selectedBuilding: String?
+    /// Lost board only: nil shows every category.
+    @State private var selectedCategory: String?
     @State private var loading = false
     @State private var error: String?
     @State private var generation = UUID()
@@ -27,18 +29,24 @@ struct BoardView: View {
                                 .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.black.opacity(0.08), lineWidth: 1))
                                 .shadow(color: .black.opacity(0.07), radius: 8, y: 3)
                                 .padding(.horizontal, 16)
-                            sectionHeader(
-                                title: selectedBuilding.map { "\($0) 게시물" } ?? "전체 구역 게시물",
-                                trailing: selectedBuilding == nil ? nil : ("전체보기", { self.selectedBuilding = nil })
-                            ).padding(.top, 22)
+                            sectionHeader(title: selectedBuilding.map { "\($0) 습득물" } ?? "전체 습득물") {
+                                if selectedBuilding != nil {
+                                    Button("전체보기") { selectedBuilding = nil }.finderFont(13, .semibold).foregroundStyle(FinderTheme.green)
+                                        .padding(.horizontal, 12).padding(.vertical, 6).background(FinderTheme.mint, in: Capsule())
+                                }
+                            }.padding(.top, 22)
                         }
                     } else {
-                        sectionHeader(title: "전체 분실물 게시물", trailing: nil)
+                        // Same heading and rule as the found board, with the category filter on the right.
+                        sectionHeader(title: "전체 분실물") { categoryFilter }
                     }
                     if loading { ProgressView().frame(maxWidth: .infinity).padding(10) }
                     if let error { ErrorNotice(message: error, retry: { Task { await load() } }).padding(.horizontal, 20) }
-                    ForEach(posts, id: \.stableID) { item in
-                        NavigationLink { ItemDetailView(initialItem: item) } label: { ItemCard(item: item) }
+                    if !loading, error == nil, visiblePosts.isEmpty, let selectedCategory {
+                        FinderEmptyState(symbol: "", title: "", message: "\(selectedCategory) 분류의 분실물이 없습니다.")
+                    }
+                    ForEach(visiblePosts, id: \.stableID) { item in
+                        NavigationLink { ItemDetailView(initialItem: item) } label: { ItemCard(item: item, showStatus: false) }
                             .buttonStyle(.plain).padding(.horizontal, 20)
                     }
                 }.padding(.vertical, 20).padding(.bottom, 58)
@@ -60,28 +68,55 @@ struct BoardView: View {
         .navigationDestination(isPresented: $showsSearch) { SearchView() }
         .navigationDestination(isPresented: $showsCompose) { ComposeView(type: type) }
     }
-    private func sectionHeader(title: String, trailing: (String, () -> Void)?) -> some View {
+    /// Posts after the category filter. Kinds are free text on the server, so they are matched
+    /// through `ItemCategory.canonical`.
+    private var visiblePosts: [FinderItem] {
+        guard type == .lost, let selectedCategory else { return posts }
+        return posts.filter { ItemCategory.matches(kind: $0.kind, category: selectedCategory) }
+    }
+    private var categoryFilter: some View {
+        Menu {
+            Picker("분류", selection: $selectedCategory) {
+                Text("전체").tag(String?.none)
+                ForEach(ItemCategory.all, id: \.self) { Text($0).tag(String?.some($0)) }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "line.3.horizontal.decrease").font(.system(size: 13, weight: .semibold))
+                Text(selectedCategory ?? "필터").finderFont(13, .semibold)
+            }
+            .foregroundStyle(selectedCategory == nil ? FinderTheme.green : .white)
+            .padding(.horizontal, 12).frame(height: 30)
+            .background(selectedCategory == nil ? FinderTheme.mint : FinderTheme.green, in: Capsule())
+            .contentShape(Capsule())
+        }.accessibilityLabel("분류 필터").accessibilityValue(selectedCategory ?? "전체")
+    }
+    /// Heading row with a hairline below it. The boards list open posts only (`load` drops returned
+    /// ones), which is also why their cards carry no 미해결 badge.
+    private func sectionHeader<Trailing: View>(title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 Image(systemName: "mappin.and.ellipse").font(.system(size: 14, weight: .semibold)).foregroundStyle(FinderTheme.green)
                 Text(title).finderFont(16, .bold).foregroundStyle(FinderTheme.ink)
                 Spacer(minLength: 8)
-                if let trailing {
-                    Button(trailing.0, action: trailing.1).finderFont(13, .semibold).foregroundStyle(FinderTheme.green)
-                        .padding(.horizontal, 12).padding(.vertical, 6).background(FinderTheme.mint, in: Capsule())
-                }
-            }
+                trailing()
+            }.frame(minHeight: 30)
             Rectangle().fill(Color.black.opacity(0.08)).frame(height: 1).padding(.top, 2)
         }.padding(.horizontal, 20).padding(.bottom, 2)
     }
     private var topBar: some View {
-        HStack(spacing: 0) {
-            FinderIconButton(systemName: "person.crop.circle", label: "마이페이지", size: 24, weight: .regular,
-                             tint: .white, fill: .white.opacity(0.16), action: onProfile)
-            Text(type == .found ? "습득물 캠퍼스맵" : "분실물 게시판")
-                .finderFont(18, .bold).foregroundStyle(.white).frame(maxWidth: .infinity)
-            FinderIconButton(systemName: "magnifyingglass", label: "검색", size: 20, weight: .semibold,
-                             tint: .white, fill: .white.opacity(0.16)) { showsSearch = true }
+        // 마이페이지 button on the left, the board name centred on the bar, inbox bell and search on
+        // the right.
+        ZStack {
+            FinderTopBarTitle(title: type == .found ? "습득물 게시판" : "분실물 게시판")
+            HStack(spacing: 0) {
+                FinderIconButton(systemName: "person.crop.circle", label: "마이페이지", size: 24, weight: .regular,
+                                 tint: .white, action: onProfile)
+                Spacer(minLength: 0)
+                InboxBellLink()
+                FinderIconButton(systemName: "magnifyingglass", label: "검색", size: 20, weight: .semibold,
+                                 tint: .white) { showsSearch = true }
+            }
         }.padding(.horizontal, 12).frame(height: 56).background(FinderTheme.green)
     }
     @MainActor private func load() async {

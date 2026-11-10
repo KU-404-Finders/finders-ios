@@ -51,6 +51,9 @@ private enum NotificationRoute: Hashable, Identifiable {
 }
 
 // MainNavGraph starts at Found; AppBottomBar has these four routes in this order.
+// The bar itself is the system tab bar, so iOS 26 and later draw it as floating Liquid Glass with
+// content scrolling underneath; earlier versions get the standard bar. Pushed screens cover it
+// because the TabView sits inside the navigation stack.
 struct MainTabView: View {
     @EnvironmentObject private var session: AppSession
     @ObservedObject private var router = NotificationRouter.shared
@@ -62,17 +65,18 @@ struct MainTabView: View {
     @State private var routeError: String?
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                Group {
-                    switch tab {
-                    case 0: BoardView(type: .lost, onProfile: { tab = 3 })
-                    case 1: BoardView(type: .found, onProfile: { tab = 3 })
-                    case 2: ChatListView(onBack: { tab = 1 })
-                    default: ProfileView(onHome: { tab = 1 }, onSearch: { showsSearch = true })
-                    }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                bottomBar
+            TabView(selection: $tab) {
+                BoardView(type: .lost, onProfile: { tab = 3 })
+                    .tabItem { Label("분실물", systemImage: "magnifyingglass") }.tag(0)
+                BoardView(type: .found, onProfile: { tab = 3 })
+                    .tabItem { Label("습득물", systemImage: "checkmark.circle") }.tag(1)
+                ChatListView(onBack: { tab = 1 })
+                    .tabItem { Label("채팅", systemImage: "bubble.left.and.bubble.right") }.tag(2)
+                    .badge(unread.total)
+                ProfileView(onHome: { tab = 1 }, onSearch: { showsSearch = true })
+                    .tabItem { Label("마이페이지", systemImage: "person") }.tag(3)
             }
+            .tint(FinderTheme.green)
             .background(FinderTheme.canvas)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(isPresented: $showsSearch) { SearchView() }
@@ -118,36 +122,5 @@ struct MainTabView: View {
                 route = .item(try await session.client.item(type: postType, id: postID))
             }
         } catch is CancellationError {} catch { routeError = error.localizedDescription }
-    }
-
-    private var bottomBar: some View {
-        HStack(spacing: 0) {
-            tabButton(0, "분실물", icon: "magnifyingglass", selectedIcon: "magnifyingglass")
-            tabButton(1, "습득물", icon: "checkmark.circle", selectedIcon: "checkmark.circle.fill")
-            tabButton(2, "채팅", icon: "bubble.left.and.bubble.right", selectedIcon: "bubble.left.and.bubble.right.fill", badge: unread.total)
-            tabButton(3, "마이페이지", icon: "person", selectedIcon: "person.fill")
-        }.frame(height: 80).background(Color.white.ignoresSafeArea(edges: .bottom))
-            .overlay(alignment: .top) { Rectangle().fill(Color.black.opacity(0.06)).frame(height: 0.5) }
-    }
-    private func tabButton(_ index: Int, _ title: String, icon: String, selectedIcon: String, badge: Int = 0) -> some View {
-        let selected = tab == index
-        return Button { withAnimation(.easeOut(duration: 0.18)) { tab = index } } label: {
-            VStack(spacing: 5) {
-                Image(systemName: selected ? selectedIcon : icon).font(.system(size: 21, weight: selected ? .semibold : .regular))
-                    .frame(width: 64, height: 32)
-                    .background(selected ? Color(hex: 0xE7F3E9) : .clear, in: Capsule())
-                    .overlay(alignment: .topTrailing) {
-                        if badge > 0 {
-                            Text(badge > 99 ? "99+" : String(badge)).font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                                .padding(.horizontal, 5).frame(minWidth: 17, minHeight: 17)
-                                .background(Color(hex: 0xE53935), in: Capsule())
-                                .offset(x: 4, y: -4)
-                        }
-                    }
-                Text(title).finderFont(12, selected ? .semibold : .regular)
-            }.foregroundStyle(selected ? FinderTheme.green : Color(hex: 0x8A8A8A))
-                .frame(maxWidth: .infinity).frame(height: 72).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityValue(badge > 0 ? "안 읽은 메시지 \(badge)개" : "")
     }
 }

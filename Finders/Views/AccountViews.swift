@@ -293,81 +293,96 @@ struct ProfileView: View {
     @EnvironmentObject private var session: AppSession
     @AppStorage("showMatchScores") private var showMatchScores = false
     @State private var dialog: ProfileDialog?
+    @State private var myPosts: ItemType?
     @State private var busy = false
     @State private var loading = false
     @State private var error: String?
     private enum ProfileDialog: String, Identifiable { case logout, withdraw; var id: String { rawValue } }
 
+    // Top: who is signed in and their posts. Below: everything else as an iOS Settings-style list
+    // (inset groups, tile icons, footers), so new entries do not turn the page into a stack of cards.
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                FinderIconButton(systemName: "house", label: "홈으로 이동", size: 21, weight: .medium,
-                                 tint: .white, fill: .white.opacity(0.16), action: onHome)
-                Text("마이페이지").font(accountFont(18, "Bold")).frame(maxWidth: .infinity)
-                FinderIconButton(systemName: "magnifyingglass", label: "검색", size: 20, weight: .semibold,
-                                 tint: .white, fill: .white.opacity(0.16), action: onSearch)
-            }.foregroundStyle(.white).padding(.horizontal, 12).frame(height: 56).background(AccountColors.green)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    profileCard
-                    VStack(alignment: .leading, spacing: 28) {
-                        Text("내가 작성한 게시물").font(accountFont(24, "Bold"))
-                        HStack(spacing: 12) {
-                            NavigationLink { MyPostsView(type: .lost) } label: {
-                                writtenPostCard(title: "물건 찾기", count: session.user?.lostItemCount, type: .lost)
-                            }.buttonStyle(.plain)
-                            NavigationLink { MyPostsView(type: .found) } label: {
-                                writtenPostCard(title: "습득 신고", count: session.user?.foundItemCount, type: .found)
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("설정").font(accountFont(16, "Bold")).padding(.horizontal, 16)
-                        Toggle(isOn: $showMatchScores) {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("유사도 표시 모드").font(accountFont(15, "Medium"))
-                                Text("추천 글에 위치·텍스트·이미지·종합 점수를 표시합니다. 점수가 없는 항목은 —로 표시합니다.")
-                                    .font(accountFont(12)).foregroundStyle(Color(white: 102 / 255)).lineSpacing(3)
-                            }
-                        }.tint(AccountColors.green).padding(.horizontal, 16).padding(.vertical, 8)
-                    }.padding(.vertical, 16).background(.white, in: RoundedRectangle(cornerRadius: 10))
-                        .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
-                    // Blocks made from a post's ⋮ menu are listed and lifted here (server PR #52:
-                    // GET /users/me/blocks, DELETE /users/{id}/block). Android has the API but no screen yet.
-                    NavigationLink { BlockedUsersView() } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("차단한 사용자").font(accountFont(16, "Bold")).foregroundStyle(Color(white: 34 / 255))
-                                Text("차단한 사용자를 확인하고 차단을 해제합니다.").font(accountFont(12)).foregroundStyle(Color(white: 136 / 255))
-                            }.frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(AccountColors.green)
-                        }.padding(18).background(.white, in: RoundedRectangle(cornerRadius: 10))
-                            .shadow(color: .black.opacity(0.06), radius: 1, y: 1).contentShape(RoundedRectangle(cornerRadius: 10))
-                    }.buttonStyle(.plain)
-                    // Android MainNavGraph: showAdminMenu = userViewModel.me?.role == "ADMIN". Server PR #59
-                    // sends role/admin in /users/me; the screens call /api/v1/admin/** (AdminViews.swift).
-                    if session.user?.isAdmin == true {
-                        NavigationLink { AdminDashboardView() } label: {
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text("관리자 페이지").font(accountFont(16, "Bold")).foregroundStyle(Color(white: 34 / 255))
-                                    Text("신고, 사용자 및 게시글을 관리합니다.").font(accountFont(12)).foregroundStyle(Color(white: 136 / 255))
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                                Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(AccountColors.green)
-                            }.padding(18).background(.white, in: RoundedRectangle(cornerRadius: 10))
-                                .shadow(color: .black.opacity(0.06), radius: 1, y: 1).contentShape(RoundedRectangle(cornerRadius: 10))
+            // Same bar as the boards, except that the left button goes back to the found board.
+            ZStack {
+                FinderTopBarTitle(title: "마이페이지")
+                HStack(spacing: 0) {
+                    FinderIconButton(systemName: "house", label: "습득물 게시판으로 이동", size: 21, weight: .medium,
+                                     tint: .white, action: onHome)
+                    Spacer(minLength: 0)
+                    InboxBellLink()
+                    FinderIconButton(systemName: "magnifyingglass", label: "검색", size: 20, weight: .semibold,
+                                     tint: .white, action: onSearch)
+                }
+            }.padding(.horizontal, 12).frame(height: 56).background(AccountColors.green)
+            List {
+                Section { profileRow }
+                Section {
+                    HStack(spacing: 12) {
+                        Button { myPosts = .lost } label: {
+                            writtenPostCard(title: "물건 찾기", count: session.user?.lostItemCount, type: .lost)
                         }.buttonStyle(.plain)
+                        Button { myPosts = .found } label: {
+                            writtenPostCard(title: "습득 신고", count: session.user?.foundItemCount, type: .found)
+                        }.buttonStyle(.plain)
+                    }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                } header: { sectionHeader("내가 작성한 게시물") }
+                if let error {
+                    Section { Text(error).font(accountFont(14)).foregroundStyle(AccountColors.error) }
+                }
+                // Server PR #61: per-user notification settings. The inbox itself opens from the bell
+                // in the top bar (InboxBellLink).
+                Section {
+                    NavigationLink { NotificationSettingsView() } label: {
+                        SettingsRow(icon: "bell.badge.fill", color: Color(hex: 0xFF3B30), title: "알림 설정")
                     }
-                    if let error { Text(error).font(accountFont(13)).foregroundStyle(Color(red: 179 / 255, green: 38 / 255, blue: 30 / 255)) }
-                    VStack(spacing: 0) {
-                        Spacer().frame(height: 58)
-                        Button("탈퇴하기") { dialog = .withdraw }.font(accountFont(15, "Bold")).foregroundStyle(Color(white: 136 / 255))
-                            .frame(maxWidth: .infinity)
+                } header: { sectionHeader("알림") }
+                Section {
+                    Toggle(isOn: $showMatchScores) {
+                        SettingsRow(icon: "percent", color: Color(hex: 0x34C759), title: "유사도 표시 모드")
                     }
-                }.padding(.horizontal, 20).padding(.vertical, 18).disabled(busy)
-            }.refreshable { await refresh() }
-        }.background(AccountColors.canvas).foregroundStyle(.black).toolbar(.hidden, for: .navigationBar)
+                } header: { sectionHeader("표시") } footer: {
+                    sectionFooter("추천 글에 위치·텍스트·이미지·종합 점수를 표시합니다. 점수가 없는 항목은 —로 표시합니다.")
+                }
+                // Blocks made from a post's ⋮ menu are listed and lifted here (server PR #52:
+                // GET /users/me/blocks, DELETE /users/{id}/block). Android has the API but no screen yet.
+                Section {
+                    NavigationLink { BlockedUsersView() } label: {
+                        SettingsRow(icon: "hand.raised.fill", color: Color(hex: 0x8E8E93), title: "차단한 사용자")
+                    }
+                } header: { sectionHeader("개인정보 보호") }
+                // Android MainNavGraph: showAdminMenu = userViewModel.me?.role == "ADMIN". Server PR #59
+                // sends role/admin in /users/me; the screens call /api/v1/admin/** (AdminViews.swift).
+                if session.user?.isAdmin == true {
+                    Section {
+                        NavigationLink { AdminDashboardView() } label: {
+                            SettingsRow(icon: "shield.lefthalf.filled", color: AccountColors.green, title: "관리자 페이지")
+                        }
+                    } header: { sectionHeader("관리") } footer: {
+                        sectionFooter("신고, 사용자 및 게시글을 관리합니다.")
+                    }
+                }
+                Section {
+                    Button { dialog = .logout } label: {
+                        Text("로그아웃").font(accountFont(16)).foregroundStyle(AccountColors.green).frame(maxWidth: .infinity)
+                    }
+                }
+                Section {
+                    Button { dialog = .withdraw } label: {
+                        Text("탈퇴하기").font(accountFont(16)).foregroundStyle(Color(hex: 0xFF3B30)).frame(maxWidth: .infinity)
+                    }
+                } footer: {
+                    VStack(alignment: .leading, spacing: 14) {
+                        sectionFooter("탈퇴하면 등록한 게시물과 정보가 영구적으로 삭제됩니다.")
+                        Text(Self.versionLabel).font(accountFont(12)).foregroundStyle(SettingsStyle.secondary)
+                            .frame(maxWidth: .infinity).padding(.bottom, 8)
+                    }
+                }
+            }.listStyle(.insetGrouped).scrollContentBackground(.hidden).contentMargins(.top, 16, for: .scrollContent)
+                .tint(AccountColors.green).disabled(busy).refreshable { await refresh() }
+        }.background(SettingsStyle.canvas).foregroundStyle(.black).toolbar(.hidden, for: .navigationBar)
             .task { await refresh() }
+            .navigationDestination(item: $myPosts) { MyPostsView(type: $0) }
             .fullScreenCover(item: $dialog) { kind in
                 AccountDialog(
                     title: kind == .logout ? "로그아웃 하시겠습니까?" : "정말 탈퇴하시겠습니까?",
@@ -382,41 +397,55 @@ struct ProfileView: View {
             }
     }
 
-    private var profileCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(String((session.user?.name ?? "").prefix(1))).font(accountFont(32, "Bold"))
-                .frame(width: 70, height: 70).background(Color(red: 207 / 255, green: 246 / 255, blue: 214 / 255), in: Circle())
-            Spacer().frame(height: 16)
-            Text(session.user?.name ?? "").font(accountFont(21, "Bold"))
-            Spacer().frame(height: 7)
-            Text(session.user?.email ?? "").font(accountFont(12)).foregroundStyle(.gray)
-            Spacer().frame(height: 26)
-            Button { dialog = .logout } label: {
-                Text("로그아웃").font(accountFont(14, "Bold")).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 48)
-                    .background(AccountColors.green, in: RoundedRectangle(cornerRadius: 8))
-            }.buttonStyle(.plain)
-        }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(.white, in: RoundedRectangle(cornerRadius: 10)).shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+    private static var versionLabel: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "-"
+        let build = info?["CFBundleVersion"] as? String ?? "-"
+        return "찾을건대 \(version) (\(build))"
+    }
+
+    private func sectionHeader(_ text: String) -> some View {
+        Text(text).font(accountFont(13)).foregroundStyle(SettingsStyle.secondary)
+    }
+    private func sectionFooter(_ text: String) -> some View {
+        Text(text).font(accountFont(12)).foregroundStyle(SettingsStyle.secondary).lineSpacing(2)
+    }
+
+    /// Like the account row at the top of the Settings app: initial, name, e-mail.
+    private var profileRow: some View {
+        HStack(spacing: 14) {
+            Text(String((session.user?.name ?? "").prefix(1))).font(accountFont(26, "Bold")).foregroundStyle(AccountColors.green)
+                .frame(width: 60, height: 60).background(Color(red: 207 / 255, green: 246 / 255, blue: 214 / 255), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(session.user?.name ?? "").font(accountFont(21, "Bold")).lineLimit(1)
+                Text(session.user?.email ?? "").font(accountFont(13)).foregroundStyle(SettingsStyle.secondary).lineLimit(1)
+            }
+        }.padding(.vertical, 6).accessibilityElement(children: .combine)
     }
 
     private func writtenPostCard(title: String, count: Int?, type: ItemType) -> some View {
         let tint = type == .lost ? Color(red: 179 / 255, green: 38 / 255, blue: 30 / 255) : Color(red: 53 / 255, green: 95 / 255, blue: 46 / 255)
         let countText = loading && count == nil ? "..." : "\(count ?? 0)"
         return VStack(alignment: .leading, spacing: 0) {
-            ZStack {
-                Circle().stroke(tint, lineWidth: 2)
-                if type == .lost { Text("i").font(accountFont(20, "Bold")) }
-                else { Image(systemName: "checkmark").font(.system(size: 20, weight: .medium)) }
-            }.foregroundStyle(tint).frame(width: 34, height: 34)
-            Spacer(minLength: 12)
-            Text(title).font(accountFont(14, "SemiBold")).foregroundStyle(Color(white: 140 / 255)).lineLimit(1)
-            HStack(alignment: .lastTextBaseline, spacing: 4) {
-                Text(countText).font(accountFont(countText.count <= 2 ? 30 : countText.count <= 4 ? 27 : 24, "Bold"))
-                Text("건").font(accountFont(16, "Medium"))
-            }.padding(.top, 6)
-        }.padding(.horizontal, 12).padding(.vertical, 14).frame(maxWidth: .infinity, minHeight: 136, alignment: .leading)
-            .background(.white, in: RoundedRectangle(cornerRadius: 24))
-            .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color(white: 224 / 255), lineWidth: 1.5))
+            HStack {
+                ZStack {
+                    Circle().stroke(tint, lineWidth: 2)
+                    if type == .lost { Text("i").font(accountFont(17, "Bold")) }
+                    else { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)) }
+                }.foregroundStyle(tint).frame(width: 28, height: 28)
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(hex: 0xC7C7CC))
+            }
+            Text(title).font(accountFont(13, "SemiBold")).foregroundStyle(SettingsStyle.secondary).lineLimit(1).padding(.top, 12)
+            HStack(alignment: .lastTextBaseline, spacing: 3) {
+                Text(countText).font(accountFont(countText.count <= 3 ? 26 : 22, "Bold"))
+                Text("건").font(accountFont(14, "Medium"))
+            }.padding(.top, 2)
+        }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.white, in: RoundedRectangle(cornerRadius: SettingsStyle.groupRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: SettingsStyle.groupRadius, style: .continuous))
+            .accessibilityElement(children: .combine).accessibilityLabel("\(title) \(countText)건")
     }
 
     @MainActor private func refresh() async {

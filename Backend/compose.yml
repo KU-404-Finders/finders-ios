@@ -83,6 +83,10 @@ services:
       ADMIN_BOOTSTRAP_EMAIL: finders.admin@konkuk.ac.kr
       ADMIN_BOOTSTRAP_NAME: 로컬 관리자
       ADMIN_BOOTSTRAP_PASSWORD: finders-admin-2026
+      # DB-backed chat notifications, inbox and settings API (server PR #61, docs/notification-inbox.md).
+      # The schema is applied at startup by its own Flyway history. Push stays off locally, so inbox
+      # rows are stored and nothing is sent to Firebase.
+      FINDERS_NOTIFICATIONS_ENABLED: ${FINDERS_IOS_NOTIFICATIONS:-true}
     volumes:
       - ./.runtime/server.jar:/app/server.jar:ro
       - uploads:/app/uploads
