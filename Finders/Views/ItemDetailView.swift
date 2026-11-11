@@ -23,6 +23,7 @@ struct ItemDetailView: View {
     @State private var showDelete = false
     @State private var showReturn = false
     @State private var chatRoom: ChatRoom?
+    @State private var enlargedPhoto: URL?
     // Android PostDetailScreen dialogs backed by the server report/block API (server PR #52):
     // the completion dialog appears only after the request succeeds.
     @State private var moderationDialog: ModerationDialog?
@@ -97,7 +98,14 @@ struct ItemDetailView: View {
             .fullScreenCover(isPresented: $showEdit, onDismiss: { Task { await load(); await loadMatches() } }) {
                 ComposeView(type: item.type, editingItem: item).environmentObject(session)
             }
-            .navigationDestination(item: $chatRoom) { room in ChatRoomView(room: room) }
+            .navigationDestination(item: $chatRoom) { room in ChatRoomView(room: room, openedFromPost: true) }
+            // Tapping the photo enlarges it over the whole screen; tapping again shrinks it back.
+            .overlay {
+                if let enlargedPhoto {
+                    PhotoViewer(url: enlargedPhoto) { withAnimation(.easeOut(duration: 0.2)) { self.enlargedPhoto = nil } }
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
+            }
     }
     private var header: some View {
         FinderNavBar(title: item.type == .lost ? "분실물 상세" : "습득물 상세", onBack: { dismiss() }) {
@@ -182,15 +190,22 @@ struct ItemDetailView: View {
         }
     }
     private var detailImage: some View {
-        ZStack {
+        let url = session.client.imageURL(item.imageUrl)
+        return ZStack {
             DetailColor.field
-            if let url = session.client.imageURL(item.imageUrl) {
+            if let url {
                 AsyncImage(url: url) { phase in
                     if let image = phase.image { image.resizable().scaledToFit() }
                     else { Text("사진을 불러오는 중입니다.").finderFont(16).foregroundStyle(DetailColor.gray) }
                 }
             } else { Text("사진 영역").finderFont(16).foregroundStyle(DetailColor.gray) }
-        }.frame(height: 230).clipShape(RoundedRectangle(cornerRadius: 10)).accessibilityLabel("게시글 사진")
+        }.frame(height: 230).clipShape(RoundedRectangle(cornerRadius: 10)).contentShape(RoundedRectangle(cornerRadius: 10))
+            .onTapGesture {
+                guard let url else { return }
+                withAnimation(.easeOut(duration: 0.22)) { enlargedPhoto = url }
+            }
+            .accessibilityLabel("게시글 사진").accessibilityHint(url == nil ? "" : "누르면 크게 봅니다")
+            .accessibilityAddTraits(url == nil ? [] : .isButton)
     }
     private var locationSection: some View {
         VStack(alignment: .leading, spacing: 0) {

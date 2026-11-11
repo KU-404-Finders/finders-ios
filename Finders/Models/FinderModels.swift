@@ -273,6 +273,18 @@ struct ChatRoom: Codable, Identifiable, Hashable {
     }
     /// Messages from the partner the current user has not read yet; 0 for servers without the field.
     var unreadTotal: Int { max(0, unreadMessageCount ?? 0) }
+    /// The other member of the room; nil when the caller is not one of the two members.
+    func partnerID(for me: Int64?) -> Int64? {
+        guard let me else { return nil }
+        if me == creatorId { return recipientId }
+        if me == recipientId { return creatorId }
+        return nil
+    }
+    /// The post the room was opened from; nil for rooms that predate post-scoped chats.
+    var post: (type: ItemType, id: Int64)? {
+        guard let postId, postId > 0, let type = ItemType(rawValue: (postType ?? "").lowercased()) else { return nil }
+        return (type, postId)
+    }
     /// Android: `room.lastMessage?.takeIf { it.isNotBlank() } ?: "아직 메시지가 없습니다."`.
     var previewText: String {
         if let lastMessage, !lastMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return lastMessage }

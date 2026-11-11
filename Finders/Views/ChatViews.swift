@@ -108,6 +108,9 @@ struct ChatListView: View {
     @State private var page = 0
     @State private var hasMore = true
     @State private var requestID = UUID()
+    @State private var openRoom: ChatRoom?
+    @State private var leaveTarget: ChatRoom?
+    @State private var leaveError: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -120,19 +123,34 @@ struct ChatListView: View {
                 emptyState(symbol: "bubble.left.and.bubble.right", title: "아직 대화가 없습니다",
                            message: "게시글 상세의 채팅 버튼을 누르면 작성자와 대화를 시작할 수 있어요.")
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(rooms) { room in
-                            NavigationLink { ChatRoomView(room: room) } label: { roomRow(room) }.buttonStyle(.plain)
-                            Rectangle().fill(ChatColors.line).frame(height: 0.5).padding(.leading, 84)
-                        }
-                        if hasMore {
-                            Color.clear.frame(height: 1).onAppear { Task { await load(reset: false) } }
-                        }
+                // A List so that a row can be swiped to leave the room (server: DELETE .../membership).
+                List {
+                    ForEach(rooms) { room in
+                        Button { openRoom = room } label: { roomRow(room) }.buttonStyle(.plain)
+                            .listRowInsets(EdgeInsets()).listRowSeparatorTint(ChatColors.line)
+                            .alignmentGuide(.listRowSeparatorLeading) { _ in 84 }
+                            // Not a destructive-role button: the row must stay until the user confirms.
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button("나가기") { leaveTarget = room }.tint(Color(hex: 0xD32F2F))
+                            }
                     }
-                }.refreshable { await load(reset: true) }
+                    if hasMore {
+                        Color.clear.frame(height: 1).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+                            .onAppear { Task { await load(reset: false) } }
+                    }
+                }.listStyle(.plain).scrollContentBackground(.hidden).refreshable { await load(reset: true) }
             }
         }.background(.white).toolbar(.hidden, for: .navigationBar).navigationBarBackButtonHidden()
+            .navigationDestination(item: $openRoom) { ChatRoomView(room: $0) }
+            // A centred alert: on iOS 26 a confirmation dialog is a popover that lands on the tab bar.
+            .alert(ChatLeaveCopy.title, isPresented: Binding(get: { leaveTarget != nil }, set: { if !$0 { leaveTarget = nil } }),
+                   presenting: leaveTarget) { room in
+                Button("나가기", role: .destructive) { Task { await leave(room) } }
+                Button("취소", role: .cancel) {}
+            } message: { _ in Text(ChatLeaveCopy.message) }
+            .alert(ChatLeaveCopy.failure, isPresented: Binding(get: { leaveError != nil }, set: { if !$0 { leaveError = nil } })) {
+                Button("확인", role: .cancel) {}
+            } message: { Text(leaveError ?? "") }
             .task { await load(reset: true) }
             // Coming back from a room: its messages are now read, so refresh titles, previews, and badges.
             .onAppear { if !rooms.isEmpty && !loading { Task { await load(reset: true) } } }
@@ -190,14 +208,33 @@ struct ChatListView: View {
             page = nextPage; hasMore = !result.isEmpty
         } catch is CancellationError {} catch { if requestID == request { self.error = error.localizedDescription } }
     }
+
+    /// Hides the room for this user only; the other member keeps it and a new message brings it back.
+    @MainActor private func leave(_ room: ChatRoom) async {
+        do {
+            try await session.client.leaveRoom(roomId: room.id)
+            withAnimation { rooms.removeAll { $0.id == room.id } }
+            await load(reset: true)
+        } catch is CancellationError {} catch { leaveError = error.localizedDescription }
+    }
+}
+
+/// Wording shared by the chat list and the room for leaving a chat room.
+private enum ChatLeaveCopy {
+    static let title = "채팅방을 나가시겠습니까?"
+    static let message = "내 채팅 목록에서만 사라지고 대화 내용은 지워지지 않습니다. 상대가 새 메시지를 보내면 다시 나타납니다."
+    static let failure = "채팅방을 나가지 못했습니다"
 }
 
 struct ChatRoomView: View {
     let room: ChatRoom
+    /// True when the room was pushed from its own post's detail screen: "go to the post" then pops
+    /// back instead of stacking a second copy of that screen.
+    var openedFromPost = false
     @EnvironmentObject private var session: AppSession
 
     var body: some View {
-        ChatConversationView(room: room, api: session.client, currentUserID: session.user?.id)
+        ChatConversationView(room: room, api: session.client, currentUserID: session.user?.id, openedFromPost: openedFromPost)
             .toolbar(.hidden, for: .navigationBar).navigationBarBackButtonHidden()
             .toolbar(.hidden, for: .tabBar)
     }
@@ -205,7 +242,9 @@ struct ChatRoomView: View {
 
 private struct ChatConversationView: View {
     let room: ChatRoom
+    let api: APIClient
     let currentUserID: Int64?
+    let openedFromPost: Bool
     @StateObject private var chat: ChatClient
     @StateObject private var keyboard = KeyboardObserver()
     @Environment(\.dismiss) private var dismiss
@@ -214,19 +253,51 @@ private struct ChatConversationView: View {
     @State private var sendError: String?
     // The STOMP handshake normally finishes well under a second; only show "connecting" if it drags on.
     @State private var connectionSlow = false
+    @State private var confirmsLeave = false
+    @State private var leaving = false
+    @State private var leaveError: String?
+    @State private var confirmsBlock = false
+    @State private var blocking = false
+    @State private var blockError: String?
+    @State private var postItem: FinderItem?
+    @State private var openingPost = false
+    @State private var postError: String?
     @FocusState private var composerFocused: Bool
+    private var partnerID: Int64? { room.partnerID(for: currentUserID) }
+    private var partnerLabel: String { room.partnerName ?? "이 사용자" }
     private var showsConnectionBanner: Bool { chat.errorMessage != nil || (!chat.isConnected && connectionSlow) }
     private var canSend: Bool { chat.isConnected && !draft.trimmed.isEmpty && !chat.isSending }
 
-    init(room: ChatRoom, api: APIClient, currentUserID: Int64?) {
-        self.room = room; self.currentUserID = currentUserID
+    init(room: ChatRoom, api: APIClient, currentUserID: Int64?, openedFromPost: Bool = false) {
+        self.room = room; self.api = api; self.currentUserID = currentUserID; self.openedFromPost = openedFromPost
         _chat = StateObject(wrappedValue: ChatClient(api: api))
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            FinderNavBar(title: room.displayTitle, subtitle: room.roomSubtitle, onBack: { dismiss() }) {
-                FinderAvatar(systemName: room.symbolName, diameter: 36, muted: room.postType == nil, fill: room.avatarFill, symbolColor: room.avatarSymbolColor).padding(.trailing, 8)
+            // The title and the post-type icon both open the room's post (rooms without a post: no action).
+            FinderNavBar(title: room.displayTitle, subtitle: room.roomSubtitle, onBack: { dismiss() },
+                         onTitleTap: room.post == nil ? nil : { openPost() }) {
+                Button { openPost() } label: {
+                    FinderAvatar(systemName: room.symbolName, diameter: 36, muted: room.postType == nil, fill: room.avatarFill, symbolColor: room.avatarSymbolColor)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(room.post == nil || openingPost).accessibilityLabel("게시글 보기")
+                Menu {
+                    if room.post != nil {
+                        Button { openPost() } label: { Label("게시글 보기", systemImage: "doc.text") }
+                    }
+                    if partnerID != nil {
+                        Button(role: .destructive) { composerFocused = false; confirmsBlock = true } label: {
+                            Label("사용자 차단", systemImage: "hand.raised")
+                        }
+                    }
+                    Button(role: .destructive) { composerFocused = false; confirmsLeave = true } label: {
+                        Label("채팅방 나가기", systemImage: "rectangle.portrait.and.arrow.right")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).foregroundStyle(ChatColors.text)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel("더보기").disabled(leaving || blocking)
             }
             if showsConnectionBanner { connectionBanner }
             if chat.isLoading && chat.messages.isEmpty {
@@ -296,12 +367,73 @@ private struct ChatConversationView: View {
                 if !Task.isCancelled && !chat.isConnected { withAnimation { connectionSlow = true } }
             }
             .onDisappear { chat.disconnect() }
+            .alert(ChatLeaveCopy.title, isPresented: $confirmsLeave) {
+                Button("나가기", role: .destructive) { Task { await leave() } }
+                Button("취소", role: .cancel) {}
+            } message: { Text(ChatLeaveCopy.message) }
+            .alert(ChatLeaveCopy.failure, isPresented: Binding(get: { leaveError != nil }, set: { if !$0 { leaveError = nil } })) {
+                Button("확인", role: .cancel) {}
+            } message: { Text(leaveError ?? "") }
+            // Same wording as the block dialog on the post detail screen.
+            .alert("이 사용자를 차단하시겠습니까?", isPresented: $confirmsBlock) {
+                Button("차단하기", role: .destructive) { Task { await blockPartner() } }
+                Button("취소", role: .cancel) {}
+            } message: { Text("\(partnerLabel) 님의 게시글이 보이지 않고 서로 채팅할 수 없게 됩니다. 마이페이지의 차단한 사용자에서 해제할 수 있습니다.") }
+            .alert("사용자를 차단하지 못했습니다", isPresented: Binding(get: { blockError != nil }, set: { if !$0 { blockError = nil } })) {
+                Button("확인", role: .cancel) {}
+            } message: { Text(blockError ?? "") }
+            .alert("게시글을 열 수 없습니다", isPresented: Binding(get: { postError != nil }, set: { if !$0 { postError = nil } })) {
+                Button("확인", role: .cancel) {}
+            } message: { Text(postError ?? "") }
+            .navigationDestination(item: $postItem) { ItemDetailView(initialItem: $0) }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { chat.disconnect() }
                 else if phase == .active && !chat.isConnected && !chat.isLoading {
                     Task { await chat.connect(roomID: room.id) }
                 }
             }
+    }
+
+    /// Leaves on the server, then closes the socket and the screen. The server also revokes this
+    /// room's subscriptions, so nothing is sent or marked read after the request succeeds.
+    @MainActor private func leave() async {
+        guard !leaving else { return }
+        leaving = true; defer { leaving = false }
+        do {
+            try await api.leaveRoom(roomId: room.id)
+            chat.disconnect()
+            dismiss()
+        } catch is CancellationError {} catch { leaveError = error.localizedDescription }
+    }
+
+    /// Opens the post this room belongs to. Coming from that post's own detail screen, going back
+    /// is the same destination, so the room just closes.
+    private func openPost() {
+        guard let post = room.post, !openingPost else { return }
+        composerFocused = false
+        if openedFromPost { dismiss(); return }
+        openingPost = true
+        Task { @MainActor in
+            defer { openingPost = false }
+            do { postItem = try await api.item(type: post.type, id: post.id) }
+            catch is CancellationError {}
+            catch let error as APIError where error.statusCode == 404 { postError = "삭제되었거나 찾을 수 없는 게시글입니다." }
+            catch { postError = error.localizedDescription }
+        }
+    }
+
+    /// Blocks the other member (server PR #52). The server then hides this room from both lists and
+    /// rejects further messages, so the screen closes.
+    @MainActor private func blockPartner() async {
+        guard !blocking, let partnerID else { return }
+        blocking = true; defer { blocking = false }
+        do {
+            _ = try await api.block(userID: partnerID)
+            if let me = currentUserID { BlockedUserNames(accountID: me).remember(room.partnerName, for: partnerID) }
+            NotificationCenter.default.post(name: .findersModerationChanged, object: nil)
+            chat.disconnect()
+            dismiss()
+        } catch is CancellationError {} catch { blockError = error.localizedDescription }
     }
 
     private var connectionBanner: some View {

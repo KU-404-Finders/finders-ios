@@ -58,6 +58,7 @@ struct ContractTests {
         try inboxContracts()
         try inboxDeletionContracts()
         try categoryFilterContracts()
+        try chatRoomActionContracts()
         try passwordResetContracts()
     }
 
@@ -161,6 +162,20 @@ struct ContractTests {
         edited.quietHours.enabled = true
         let enabledOnly = try expectValue(settings.patch(to: edited, timeZone: "Asia/Seoul")?.quietHours, "Enabling quiet hours produces a patch")
         try expect(enabledOnly.enabled == true && enabledOnly.start == nil && enabledOnly.end == nil, "Turning quiet hours on leaves the stored times alone")
+    }
+
+    /// Chat room header actions: who the other member is and which post the room belongs to.
+    static func chatRoomActionContracts() throws {
+        func room(_ json: String) throws -> ChatRoom { try JSONDecoder().decode(ChatRoom.self, from: Data(json.utf8)) }
+        let found = try room(#"{"id":7,"creatorId":1,"recipientId":3,"createdAt":"2026-10-24T08:00:00Z","postType":"FOUND","postId":4,"postTitle":"검은 지갑","otherUserName":"이수민"}"#)
+        try expect(found.partnerID(for: 1) == 3 && found.partnerID(for: 3) == 1 && found.partnerID(for: 9) == nil && found.partnerID(for: nil) == nil,
+                   "The partner is the other member; outsiders and signed-out users have none")
+        try expect(found.post?.type == .found && found.post?.id == 4, "A post-scoped room opens its post")
+        let lost = try room(#"{"id":8,"creatorId":1,"recipientId":3,"createdAt":"2026-10-24T08:00:00Z","postType":"lost","postId":9}"#)
+        try expect(lost.post?.type == .lost && lost.post?.id == 9, "Post type is matched without regard to case")
+        let legacy = try room(#"{"id":9,"creatorId":1,"recipientId":3,"createdAt":"2026-10-24T08:00:00Z"}"#)
+        let unknown = try room(#"{"id":10,"creatorId":1,"recipientId":3,"createdAt":"2026-10-24T08:00:00Z","postType":"NOTICE","postId":2}"#)
+        try expect(legacy.post == nil && unknown.post == nil, "Rooms without a post, or with an unknown post type, have nowhere to go")
     }
 
     /// Lost-board filter: free-text kinds fall into the compose screen's categories.
@@ -419,6 +434,10 @@ struct ContractTests {
                 captured.record(request)
                 return (200, #"{"success":true,"message":"채팅방 상세","data":{"id":7,"creatorId":1,"recipientId":3,"createdAt":"2026-10-24T08:00:00Z","postType":"FOUND","postId":4,"postTitle":"검은 지갑","otherUserName":"이수민","unreadMessageCount":1}}"#)
             }
+            if path == "/api/v1/chat/rooms/7/membership" {
+                captured.record(request)
+                return (200, #"{"success":true,"message":"채팅방 나가기 성공","data":null}"#)
+            }
             if path == "/api/v1/chat/rooms/99" {
                 return (403, #"{"success":false,"message":"채팅방 참여자가 아닙니다."}"#)
             }
@@ -559,6 +578,10 @@ struct ContractTests {
         try expect(captured.last!.path == "/api/v1/users/me/blocks" && captured.last!.query == "page=0" && blocked.map(\.blockedUserId) == [2], "Block list request")
         try await api.unblock(userID: 2)
         try expect(captured.last!.method == "DELETE" && captured.last!.path == "/api/v1/users/2/block" && captured.last!.authorization == "Bearer new", "Unblock targets the user id")
+        // Leaving a chat room hides it for the caller only (server docs/chat-stomp.md).
+        try await api.leaveRoom(roomId: 7)
+        try expect(captured.last!.method == "DELETE" && captured.last!.path == "/api/v1/chat/rooms/7/membership"
+                   && captured.last!.authorization == "Bearer new" && captured.last!.body.isEmpty, "Leaving a room deletes the caller's membership")
         // Notification inbox and settings (server PR #61).
         let inbox = try await api.notifications()
         try expect(captured.last!.path == "/api/v1/notifications" && captured.last!.query == "limit=20" && inbox.items.first?.roomId == 6

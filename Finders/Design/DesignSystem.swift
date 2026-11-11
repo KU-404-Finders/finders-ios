@@ -189,12 +189,15 @@ struct FinderNavBar<Trailing: View>: View {
     var subtitle: String? = nil
     var background: Color = .white
     var onBack: (() -> Void)? = nil
+    /// When set, the title and subtitle act as one button (the chat room opens its post).
+    var onTitleTap: (() -> Void)? = nil
     @ViewBuilder var trailing: () -> Trailing
     @Environment(\.dismiss) private var dismiss
 
     init(title: String, subtitle: String? = nil, background: Color = .white, onBack: (() -> Void)? = nil,
-         @ViewBuilder trailing: @escaping () -> Trailing) {
-        self.title = title; self.subtitle = subtitle; self.background = background; self.onBack = onBack; self.trailing = trailing
+         onTitleTap: (() -> Void)? = nil, @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.title = title; self.subtitle = subtitle; self.background = background; self.onBack = onBack
+        self.onTitleTap = onTitleTap; self.trailing = trailing
     }
 
     var body: some View {
@@ -202,14 +205,26 @@ struct FinderNavBar<Trailing: View>: View {
             FinderIconButton(systemName: "chevron.left", label: "뒤로가기", size: 19, weight: .semibold) {
                 if let onBack { onBack() } else { dismiss() }
             }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).finderFont(subtitle == nil ? 20 : 17, .bold).foregroundStyle(Color(hex: 0x1E1E1E)).lineLimit(1)
-                if let subtitle { Text(subtitle).finderFont(12).foregroundStyle(FinderTheme.textGray).lineLimit(1) }
+            if let onTitleTap {
+                Button(action: onTitleTap) {
+                    titleBlock.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            } else {
+                titleBlock
+                Spacer(minLength: 8)
             }
-            Spacer(minLength: 8)
             trailing()
         }.padding(.horizontal, 8).frame(height: 56).background(background)
             .overlay(alignment: .bottom) { Rectangle().fill(Color.black.opacity(0.06)).frame(height: 0.5) }
+    }
+}
+
+extension FinderNavBar {
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).finderFont(subtitle == nil ? 20 : 17, .bold).foregroundStyle(Color(hex: 0x1E1E1E)).lineLimit(1)
+            if let subtitle { Text(subtitle).finderFont(12).foregroundStyle(FinderTheme.textGray).lineLimit(1) }
+        }
     }
 }
 
