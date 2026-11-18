@@ -41,7 +41,12 @@ final class AppSession: ObservableObject {
     }
 
     func login(email: String, password: String) async throws {
-        user = try await client.login(email: email.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
+        do {
+            user = try await client.login(email: email.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
+        } catch APIError.suspendedAccount {
+            user = nil; isDemo = false; errorMessage = nil
+            throw APIError.suspendedAccount
+        }
         isDemo = false; errorMessage = nil
         // Android LoginViewModel: link this device's Firebase installation to the signed-in user.
         PushDeviceRegistrar.shared.onLoginSucceeded()
@@ -59,10 +64,13 @@ final class AppSession: ObservableObject {
         user = nil; isDemo = false
     }
 
+    func cancelWithdrawal() { client.cancelWithdrawal() }
+
     func withdraw() async throws {
-        await PushDeviceRegistrar.shared.unregisterBeforeLogout()
+        // 기기 연결 삭제는 서버의 탈퇴 트랜잭션에 맡긴다.
         try await client.withdraw()
-        user = nil; isDemo = false
+        PushDeviceRegistrar.shared.onSessionClosed()
+        user = nil; isDemo = false; errorMessage = nil
     }
 
     func enterDemo() { hasAttemptedRestore = true; isDemo = true; user = DemoContent.user; errorMessage = nil }

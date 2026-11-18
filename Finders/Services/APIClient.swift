@@ -3,6 +3,8 @@ import Combine
 
 enum APIError: LocalizedError {
     case invalidURL, loginRequired, invalidResponse
+    // 토큰을 오류 값에 담지 않아 화면 상태와 로그에 노출하지 않는다.
+    case suspendedAccount
     case validation(String), server(String, Int), connection(String)
     /// HTTP error whose body carries a field → message map (`errors`), e.g. password reset inputs.
     case invalidFields(String, [String: String], Int)
@@ -14,6 +16,7 @@ enum APIError: LocalizedError {
         switch self {
         case .invalidURL: return "서버와 연결할 수 없습니다. 잠시 후 다시 시도해주세요."
         case .loginRequired: return "로그인이 필요합니다."
+        case .suspendedAccount: return "이용이 정지된 계정입니다."
         case .invalidResponse: return "오류가 발생했습니다."
         case .validation(let message), .server(let message, _), .connection(let message),
              .invalidFields(let message, _, _), .rateLimited(let message, _), .unsupported(let message): return message
@@ -23,6 +26,7 @@ enum APIError: LocalizedError {
         switch self {
         case .server(_, let status), .invalidFields(_, _, let status): return status
         case .rateLimited: return 429
+        case .suspendedAccount: return 403
         default: return nil
         }
     }
@@ -42,6 +46,10 @@ struct APIEnvelope<T: Decodable>: Decodable {
     let data: T?
 }
 struct AuthTokens: Codable { let accessToken: String; let refreshToken: String }
+private struct SuspendedLogin: Decodable {
+    let suspended: Bool
+    let withdrawalToken: String
+}
 private struct MyItems: Decodable { let count: Int; let items: [FinderItem] }
 private struct MatchPayload: Decodable { let status: MatchStatus; let matches: [MatchPayloadItem] }
 private struct MatchPayloadItem: Decodable {
@@ -68,6 +76,8 @@ final class APIClient: ObservableObject {
     private let session: URLSession
     private let tokenStore: TokenStore
     private var tokens: AuthTokens?
+    // 탈퇴 전용 인증은 영속 저장하지 않고 취소·실패·환경 전환 때 폐기한다.
+    private var withdrawalToken: String?
     private var refreshTask: Task<AuthTokens, Error>?
     private var environmentVersion = 0
     private let encoder = JSONEncoder()
@@ -95,6 +105,7 @@ final class APIClient: ObservableObject {
     func updateBaseURL(_ value: String) throws {
         let normalized = try Self.normalizeURL(value)
         guard normalized != baseURLString else { return }
+        withdrawalToken = nil
         environmentVersion += 1
         refreshTask?.cancel(); refreshTask = nil
         baseURLString = normalized
@@ -110,6 +121,7 @@ final class APIClient: ObservableObject {
     }
 
     func login(email: String, password: String) async throws -> UserProfile {
+        withdrawalToken = nil
         let result: AuthTokens = try await request("auth/login", method: "POST", json: ["email": email, "password": password], authorize: false)
         try saveTokens(result)
         return try await me()
@@ -130,8 +142,18 @@ final class APIClient: ObservableObject {
         if tokens != nil { try await requestVoid("auth/logout", method: "POST", requiresLogin: true) }
     }
 
+    func cancelWithdrawal() { withdrawalToken = nil }
+
     func withdraw() async throws {
-        try await requestVoid("auth/withdraw", method: "DELETE", requiresLogin: true)
+        defer { withdrawalToken = nil }
+        if let withdrawalToken {
+            // 임시 토큰은 이 요청에만 명시적으로 전달하며 일반 토큰 재발급을 시도하지 않는다.
+            _ = try await perform("auth/withdraw", method: "DELETE", query: [], body: nil,
+                contentType: "application/json", requiresLogin: false, authorize: false,
+                bearerOverride: withdrawalToken)
+        } else {
+            try await requestVoid("auth/withdraw", method: "DELETE", requiresLogin: true)
+        }
         clearCredentials()
     }
 
@@ -329,6 +351,7 @@ final class APIClient: ObservableObject {
     }
 
     func clearCredentials() {
+        withdrawalToken = nil
         environmentVersion += 1
         refreshTask?.cancel(); refreshTask = nil
         tokens = nil; hasCredentials = false
@@ -524,7 +547,7 @@ final class APIClient: ObservableObject {
     }
 
     private func perform(_ path: String, method: String, query: [URLQueryItem], body: Data?, contentType: String,
-        requiresLogin: Bool, authorize: Bool, acceptsMatchFailure: Bool = false, retried: Bool = false) async throws -> Data {
+        requiresLogin: Bool, authorize: Bool, acceptsMatchFailure: Bool = false, retried: Bool = false, bearerOverride: String? = nil) async throws -> Data {
         let version = environmentVersion
         if requiresLogin && tokens == nil { throw APIError.loginRequired }
         guard var components = URLComponents(string: baseURLString + "/api/v1/" + path) else { throw APIError.invalidURL }
@@ -536,7 +559,9 @@ final class APIClient: ObservableObject {
         if body != nil { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         // The existing Spring security chain can return 403 for an expired bearer token.
         // Refresh by JWT expiry before REST calls; genuine ownership 403 errors stay forbidden.
-        if authorize, tokens != nil {
+        if let bearerOverride {
+            request.setValue("Bearer \(bearerOverride)", forHTTPHeaderField: "Authorization")
+        } else if authorize, tokens != nil {
             let token = try await freshAccessToken()
             guard version == environmentVersion else { throw CancellationError() }
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -562,6 +587,14 @@ final class APIClient: ObservableObject {
         let isFailedMatch = acceptsMatchFailure && http.statusCode == 503 && object?["success"] as? Bool == true
             && (object?["data"] as? [String: Any])?["status"] as? String == "FAILED"
         guard (200..<300).contains(http.statusCode) || isFailedMatch else {
+            if path == "auth/login", method == "POST", http.statusCode == 403,
+               let envelope = try? decoder.decode(APIEnvelope<SuspendedLogin>.self, from: data),
+               !envelope.success, let suspended = envelope.data, suspended.suspended,
+               !suspended.withdrawalToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                clearCredentials()
+                withdrawalToken = suspended.withdrawalToken
+                throw APIError.suspendedAccount
+            }
             if http.statusCode == 401, authorize { clearCredentials(); throw APIError.loginRequired }
             let message = object?["message"] as? String ?? (http.statusCode == 403 ? "요청을 처리할 수 없습니다." : "요청을 처리할 수 없습니다. (HTTP \(http.statusCode))")
             if let errors = object?["errors"] as? [String: String], !errors.isEmpty {

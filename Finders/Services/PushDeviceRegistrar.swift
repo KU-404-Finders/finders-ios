@@ -70,6 +70,12 @@ final class PushDeviceRegistrar {
         }
     }
 
+    /// 탈퇴 완료 후에는 네트워크 해제 요청 없이 동기화 작업만 중단한다.
+    func onSessionClosed() {
+        sessionClosed = true
+        inFlight?.cancel(); inFlight = nil
+    }
+
     /// Runs before the JWT is discarded, bounded so a slow server cannot stall logout (Android: 4 s).
     func unregisterBeforeLogout(timeout: Duration = .seconds(4)) async {
         sessionClosed = true

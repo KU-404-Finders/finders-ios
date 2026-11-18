@@ -2,6 +2,10 @@ import SwiftUI
 import Combine
 
 // Layout and copy mirror the Android login, signup, and profile screens.
+private enum WithdrawalCopy {
+    static let confirmation = "계정과 작성한 게시글·댓글이 삭제됩니다.\n채팅·신고 기록은 탈퇴한 사용자로 남으며,\n같은 이메일로 다시 가입할 수 있습니다."
+}
+
 private enum AccountColors {
     static let loginGreen = Color(red: 74 / 255, green: 103 / 255, blue: 65 / 255)
     static let green = Color(red: 27 / 255, green: 100 / 255, blue: 37 / 255)
@@ -31,6 +35,9 @@ struct WelcomeView: View {
     @State private var error: String?
     @State private var showsSignup = false
     @State private var showsPasswordReset = false
+    @State private var loginDialog: LoginDialog?
+    @State private var withdrawing = false
+    private enum LoginDialog { case suspended, confirmWithdrawal }
     @FocusState private var focused: Field?
     private enum Field { case email, password }
     private var canLogin: Bool { !emailPrefix.trimmed.isEmpty && !password.trimmed.isEmpty && !busy }
@@ -81,7 +88,7 @@ struct WelcomeView: View {
                     } else { Spacer().frame(height: 16) }
                     Spacer().frame(height: 24)
                     Button(action: login) {
-                        Text(busy ? "로그인 중..." : "로그인 →").font(accountFont(16, "Bold"))
+                        Text(withdrawing ? "탈퇴 처리 중..." : (busy ? "로그인 중..." : "로그인 →")).font(accountFont(16, "Bold"))
                             .foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 52)
                             .background(canLogin ? AccountColors.loginGreen : AccountColors.line, in: RoundedRectangle(cornerRadius: 8))
                     }.buttonStyle(.plain).disabled(!canLogin)
@@ -109,9 +116,40 @@ struct WelcomeView: View {
                 .fullScreenCover(isPresented: $transitions.didWithdraw) {
                     AccountDialog(title: "탈퇴가 완료되었습니다.", message: "확인을 누르면 로그인 화면으로 이동합니다.",
                                   actionTitle: "확인", actionColor: AccountColors.green, onCancel: nil) {
+                        password = ""
                         transitions.didWithdraw = false
                     }.presentationBackground(.clear)
                 }
+        }
+        .overlay {
+            if let kind = loginDialog {
+                AccountDialog(
+                    title: kind == .suspended ? "이용이 정지된 계정입니다." : "정말 탈퇴하시겠습니까?",
+                    message: kind == .suspended ? "회원 탈퇴를 원하시면 아래 버튼을 눌러주세요." : WithdrawalCopy.confirmation,
+                    actionTitle: kind == .suspended ? "회원 탈퇴" : "탈퇴하기",
+                    actionColor: kind == .suspended ? AccountColors.green : Color(red: 195 / 255, green: 85 / 255, blue: 85 / 255),
+                    onCancel: { loginDialog = nil; session.cancelWithdrawal() }
+                ) {
+                    if kind == .suspended { loginDialog = .confirmWithdrawal }
+                    else { withdrawSuspendedAccount() }
+                }
+            }
+        }
+        .onDisappear { loginDialog = nil; session.cancelWithdrawal() }
+    }
+
+    private func withdrawSuspendedAccount() {
+        guard !busy else { return }
+        loginDialog = nil; focused = nil; busy = true; withdrawing = true; error = nil
+        Task { @MainActor in
+            defer { busy = false; withdrawing = false }
+            do {
+                try await session.withdraw()
+                password = ""
+                transitions.didWithdraw = true
+            } catch is CancellationError {} catch {
+                self.error = error.localizedDescription + " 다시 로그인한 후 탈퇴를 진행해주세요."
+            }
         }
     }
 
@@ -128,6 +166,7 @@ struct WelcomeView: View {
         Task { @MainActor in
             defer { busy = false }
             do { try await session.login(email: email, password: submittedPassword) }
+            catch APIError.suspendedAccount { password = ""; loginDialog = .suspended }
             catch is CancellationError {} catch { self.error = error.localizedDescription }
         }
     }
@@ -369,11 +408,11 @@ struct ProfileView: View {
                 }
                 Section {
                     Button { dialog = .withdraw } label: {
-                        Text("탈퇴하기").font(accountFont(16)).foregroundStyle(Color(hex: 0xFF3B30)).frame(maxWidth: .infinity)
+                        Text(busy ? "처리 중..." : "탈퇴하기").font(accountFont(16)).foregroundStyle(Color(hex: 0xFF3B30)).frame(maxWidth: .infinity)
                     }
                 } footer: {
                     VStack(alignment: .leading, spacing: 14) {
-                        sectionFooter("탈퇴하면 등록한 게시물과 정보가 영구적으로 삭제됩니다.")
+                        sectionFooter(WithdrawalCopy.confirmation)
                         Text(Self.versionLabel).font(accountFont(12)).foregroundStyle(SettingsStyle.secondary)
                             .frame(maxWidth: .infinity).padding(.bottom, 8)
                     }
@@ -386,7 +425,7 @@ struct ProfileView: View {
             .fullScreenCover(item: $dialog) { kind in
                 AccountDialog(
                     title: kind == .logout ? "로그아웃 하시겠습니까?" : "정말 탈퇴하시겠습니까?",
-                    message: kind == .logout ? "다시 이용하려면 로그인이 필요합니다." : "등록하신 모든 게시물과\n정보가 영구적으로 삭제됩니다.",
+                    message: kind == .logout ? "다시 이용하려면 로그인이 필요합니다." : WithdrawalCopy.confirmation,
                     actionTitle: kind == .logout ? "로그아웃" : "탈퇴하기",
                     actionColor: kind == .logout ? AccountColors.green : Color(red: 195 / 255, green: 85 / 255, blue: 85 / 255),
                     onCancel: { dialog = nil }
@@ -459,6 +498,7 @@ struct ProfileView: View {
         Task { @MainActor in await session.logout(); busy = false }
     }
     private func withdraw() {
+        guard !busy else { return }
         busy = true; error = nil
         Task { @MainActor in
             defer { busy = false }
