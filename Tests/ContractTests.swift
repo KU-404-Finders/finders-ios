@@ -10,7 +10,8 @@ struct ContractTests {
         try frameContracts()
         try campusMapContracts()
         try await transportContracts()
-        print("PASS: model decoding, location JSON, multipart, STOMP fragmentation, campus map boundaries, API errors, refresh, and chat history contracts")
+        try await withdrawalContracts()
+        print("PASS: model decoding, location JSON, multipart, STOMP fragmentation, campus map boundaries, API errors, refresh, withdrawal, and chat history contracts")
     }
 
     static func expect(_ condition: @autoclosure () -> Bool, _ description: String) throws {
@@ -362,6 +363,107 @@ struct ContractTests {
         }
         let empty = CampusMapGeometry(boundary: [], buildings: [], paths: [])
         try expect(!empty.contains(center), "Missing campus geometry must not accept taps")
+    }
+
+    @MainActor
+    static func withdrawalContracts() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let store = MemoryTokenStore()
+        let base = "http://withdrawal-contract.invalid"
+        let api = APIClient(baseURL: base, session: session, tokenStore: store)
+        let captured = CapturedRequests()
+        let withdrawals = RequestCounter()
+        let refreshes = RequestCounter()
+        let profileReads = RequestCounter()
+        let failure = RequestCounter()
+        StubURLProtocol.responseHeaders = nil
+        StubURLProtocol.handler = { request in
+            captured.record(request)
+            switch request.url!.path {
+            case "/api/v1/auth/login":
+                let body = (try? JSONSerialization.jsonObject(with: CapturedRequest(request).body)) as? [String: String]
+                if body?["password"] == "wrong" {
+                    return (400, #"{"success":false,"message":"비밀번호가 일치하지 않습니다."}"#)
+                }
+                if body?["password"] == "fresh" {
+                    return (200, #"{"success":true,"message":"로그인 성공","data":{"accessToken":"fresh-access","refreshToken":"fresh-refresh","userId":25}}"#)
+                }
+                return (403, #"{"success":false,"message":"이용이 정지된 계정입니다.","data":{"userId":10,"admin":false,"suspended":true,"withdrawalToken":"withdraw-only"}}"#)
+            case "/api/v1/auth/withdraw":
+                withdrawals.increment()
+                if failure.value > 0 { return (403, #"{"success":false,"message":"인증이 만료되었습니다."}"#) }
+                return (200, #"{"success":true,"message":"사용자 탈퇴 및 데이터 삭제가 완료되었습니다."}"#)
+            case "/api/v1/auth/reissue":
+                refreshes.increment()
+                return (403, #"{"success":false,"message":"이용이 제한된 계정입니다."}"#)
+            case "/api/v1/users/me":
+                profileReads.increment()
+                return (200, #"{"success":true,"message":"조회","data":{"id":25,"email":"member@konkuk.ac.kr","name":"새 계정","foundItemCount":0,"lostItemCount":0}}"#)
+            default: return (403, #"{"success":false,"message":"인증 필요"}"#)
+            }
+        }
+        func suspendedLogin() async throws {
+            do {
+                _ = try await api.login(email: "member@konkuk.ac.kr", password: "correct")
+                throw TestFailure(description: "Suspension must not become a successful login")
+            } catch APIError.suspendedAccount {}
+        }
+        try await suspendedLogin()
+        let suspendedCredentials = try store.load(for: base)
+        try expect(!api.hasCredentials && suspendedCredentials == nil,
+                   "Withdrawal credentials must not be persisted or mark the account as logged in")
+        try expect(profileReads.value == 0, "Suspended login must not load profile or register a signed-in session")
+        do { _ = try await api.me(); throw TestFailure(description: "Withdrawal token authorized a normal API") }
+        catch APIError.loginRequired {}
+        try await api.withdraw()
+        try expect(captured.last?.method == "DELETE" && captured.last?.path == "/api/v1/auth/withdraw"
+                   && captured.last?.authorization == "Bearer withdraw-only", "Dedicated token is sent only to DELETE withdrawal")
+        try expect(refreshes.value == 0 && !api.hasCredentials, "Dedicated withdrawal must never try normal token refresh")
+        do { try await api.withdraw(); throw TestFailure(description: "Completed token remained usable") }
+        catch APIError.loginRequired {}
+        try expect(withdrawals.value == 1, "Successful withdrawal discards its token")
+
+        try await suspendedLogin()
+        api.cancelWithdrawal()
+        do { try await api.withdraw(); throw TestFailure(description: "Cancelled token remained usable") }
+        catch APIError.loginRequired {}
+        try await suspendedLogin()
+        do { _ = try await api.login(email: "member@konkuk.ac.kr", password: "wrong"); throw TestFailure(description: "Wrong password accepted") }
+        catch let error as APIError { try expect(error.statusCode == 400, "Wrong password is not a suspension challenge") }
+        do { try await api.withdraw(); throw TestFailure(description: "Previous challenge survived a new login") }
+        catch APIError.loginRequired {}
+
+        try await suspendedLogin()
+        failure.increment()
+        do { try await api.withdraw(); throw TestFailure(description: "Expired withdrawal accepted") }
+        catch let error as APIError { try expect(error.statusCode == 403, "Expiry must reach the login screen as an error") }
+        do { try await api.withdraw(); throw TestFailure(description: "Failed token remained usable") }
+        catch APIError.loginRequired {}
+        try expect(refreshes.value == 0, "An expired dedicated token cannot be replaced by general credentials")
+
+        try await suspendedLogin()
+        try api.updateBaseURL("http://other-withdrawal-contract.invalid")
+        do { try await api.withdraw(); throw TestFailure(description: "Token crossed server environments") }
+        catch APIError.loginRequired {}
+        try api.updateBaseURL(base)
+        try await suspendedLogin()
+        let fresh = try await api.login(email: "member@konkuk.ac.kr", password: "fresh")
+        try expect(fresh.id == 25 && api.hasCredentials, "Same email may log in as a new account ID")
+        let freshCredentials = try store.load(for: base)
+        try expect(freshCredentials?.accessToken == "fresh-access", "Normal login still persists normal tokens")
+        do { try await api.withdraw(); throw TestFailure(description: "Normal withdrawal failure was ignored") }
+        catch let error as APIError { try expect(error.statusCode == 403 && api.hasCredentials, "Normal withdrawal failure keeps the signed-in session") }
+        StubURLProtocol.handler = { request in
+            captured.record(request)
+            return (200, #"{"success":true,"message":"탈퇴 완료"}"#)
+        }
+        try await api.withdraw()
+        let removedCredentials = try store.load(for: base)
+        try expect(captured.last?.authorization == "Bearer fresh-access" && !api.hasCredentials && removedCredentials == nil,
+                   "Ordinary withdrawal still uses the access token and clears Keychain only on success")
     }
 
     @MainActor
