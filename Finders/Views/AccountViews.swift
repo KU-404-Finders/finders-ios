@@ -414,7 +414,7 @@ struct ProfileView: View {
                         SettingsRow(icon: "lock.doc.fill", color: Color(hex: 0x007AFF), title: "개인정보 처리방침")
                     }
                     Link(destination: SupportLinks.contactMail) {
-                        SettingsRow(icon: "envelope.fill", color: Color(hex: 0x34C759), title: "문의하기", value: SupportLinks.contactAddress)
+                        SettingsRow(icon: "envelope.fill", color: Color(hex: 0x34C759), title: "문의하기")
                     }
                 } header: { sectionHeader("지원") }
                 Section {
@@ -429,7 +429,11 @@ struct ProfileView: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 14) {
                         sectionFooter(WithdrawalCopy.confirmation)
-                        Text(Self.versionLabel).font(accountFont(12)).foregroundStyle(SettingsStyle.secondary)
+                        // Published developer contact (App Review 1.2, 1.5), above the version line.
+                        VStack(spacing: 4) {
+                            Text("이메일: \(SupportLinks.contactAddress)")
+                            Text(Self.versionLabel)
+                        }.font(accountFont(12)).foregroundStyle(SettingsStyle.secondary).tint(SettingsStyle.secondary)
                             .frame(maxWidth: .infinity).padding(.bottom, 8)
                     }
                 }

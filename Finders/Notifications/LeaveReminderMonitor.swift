@@ -107,12 +107,20 @@ final class LeaveReminderMonitor: NSObject, ObservableObject {
         visits.keepOnly(wanted.map(\.buildingID))
     }
 
+    /// A region that is already watched is kept only while its circle still matches, so a changed
+    /// radius rule reaches buildings chosen under the old one.
     private func syncRegions(_ wanted: [LeaveReminderRegion]) {
-        let wantedIDs = Set(wanted.map(\.identifier))
-        let current = manager.monitoredRegions.filter { $0.identifier.hasPrefix(LeaveReminderRegion.identifierPrefix) }
-        for region in current where !wantedIDs.contains(region.identifier) { manager.stopMonitoring(for: region) }
-        let currentIDs = Set(current.map(\.identifier))
-        for item in wanted where !currentIDs.contains(item.identifier) {
+        let wantedByID = Dictionary(uniqueKeysWithValues: wanted.map { ($0.identifier, $0) })
+        var kept = Set<String>()
+        for region in manager.monitoredRegions where region.identifier.hasPrefix(LeaveReminderRegion.identifierPrefix) {
+            if let item = wantedByID[region.identifier], let circle = region as? CLCircularRegion,
+               abs(circle.radius - min(item.radius, manager.maximumRegionMonitoringDistance)) < 1 {
+                kept.insert(region.identifier)
+            } else {
+                manager.stopMonitoring(for: region)
+            }
+        }
+        for item in wanted where !kept.contains(item.identifier) {
             let region = CLCircularRegion(center: CLLocationCoordinate2D(latitude: item.latitude, longitude: item.longitude),
                                           radius: min(item.radius, manager.maximumRegionMonitoringDistance), identifier: item.identifier)
             region.notifyOnEntry = true
@@ -123,10 +131,18 @@ final class LeaveReminderMonitor: NSObject, ObservableObject {
 
     private func syncConditions(_ wanted: [LeaveReminderRegion]) async {
         let monitor = await openMonitor()
-        let wantedIDs = Set(wanted.map(\.identifier))
-        let current = Set(await monitor.identifiers)
-        for identifier in current where !wantedIDs.contains(identifier) { await monitor.remove(identifier) }
-        for item in wanted where !current.contains(item.identifier) {
+        let wantedByID = Dictionary(uniqueKeysWithValues: wanted.map { ($0.identifier, $0) })
+        var kept = Set<String>()
+        for identifier in await monitor.identifiers {
+            if let item = wantedByID[identifier],
+               let circle = await monitor.record(for: identifier)?.condition as? CLMonitor.CircularGeographicCondition,
+               abs(circle.radius - item.radius) < 1 {
+                kept.insert(identifier)
+            } else {
+                await monitor.remove(identifier)
+            }
+        }
+        for item in wanted where !kept.contains(item.identifier) {
             let condition = CLMonitor.CircularGeographicCondition(
                 center: CLLocationCoordinate2D(latitude: item.latitude, longitude: item.longitude), radius: item.radius)
             // Unknown at first: the monitor then reports whether the phone is already inside.

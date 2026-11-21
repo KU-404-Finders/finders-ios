@@ -161,13 +161,18 @@ struct LeaveReminderRegion: Equatable {
     let radius: Double
 
     static let identifierPrefix = "findersLeaveReminderBuilding"
+    static let minimumRadius = 50.0
+    static let maximumRadius = 250.0
+    static let margin = 40.0
     var identifier: String { Self.identifierPrefix + String(buildingID) }
     static func buildingID(identifier: String) -> Int? {
         identifier.hasPrefix(identifierPrefix) ? Int(identifier.dropFirst(identifierPrefix.count)) : nil
     }
 
     /// Centre of the outline's bounding box; the radius reaches the farthest corner plus a margin for
-    /// GPS drift indoors, and never drops below what iOS detects reliably (about 100 m).
+    /// GPS drift indoors. The floor was 100 m until 2026-11-21; at 50 m no campus building is clamped,
+    /// so every circle follows its building (54 to 124 m) and neighbours overlap less. iOS still
+    /// decides how far past the boundary the phone must be before it reports a crossing.
     init?(building: CampusBuilding) {
         let points = building.rings.flatMap { $0 }
         guard let minLat = points.map(\.latitude).min(), let maxLat = points.map(\.latitude).max(),
@@ -183,7 +188,7 @@ struct LeaveReminderRegion: Equatable {
         buildingID = building.id
         latitude = centerLat
         longitude = centerLon
-        radius = min(250, max(100, reach + 40))
+        radius = min(Self.maximumRadius, max(Self.minimumRadius, reach + Self.margin))
     }
 }
 

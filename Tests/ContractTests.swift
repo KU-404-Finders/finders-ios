@@ -78,7 +78,11 @@ struct ContractTests {
         let building = CampusBuilding(id: 20, name: "공학관", levels: 7, undergroundLevels: 0, rings: [square])
         let region = LeaveReminderRegion(building: building)
         try expect(region != nil && abs(region!.latitude - 37.5415) < 1e-9 && abs(region!.longitude - 127.0785) < 1e-9, "The region is centred on the outline")
-        try expect(region!.radius >= 100 && region!.radius <= 250, "The radius stays within what iOS detects reliably")
+        try expect(abs(region!.radius - 110.6) < 1.5, "The radius reaches the farthest corner plus a 40 m margin: \(region!.radius)")
+        let hut = [CampusCoordinate(latitude: 37.54100, longitude: 127.07800), CampusCoordinate(latitude: 37.54100, longitude: 127.07805),
+                   CampusCoordinate(latitude: 37.54105, longitude: 127.07805), CampusCoordinate(latitude: 37.54105, longitude: 127.07800)]
+        try expect(LeaveReminderRegion(building: CampusBuilding(id: 2, name: "작은 건물", levels: 1, undergroundLevels: 0, rings: [hut]))?.radius == 50,
+                   "A tiny building is watched with the 50 m floor")
         try expect(LeaveReminderRegion.buildingID(identifier: region!.identifier) == 20 && LeaveReminderRegion.buildingID(identifier: "other.20") == nil,
                    "Region identifiers map back to buildings")
         try expect(LeaveReminderRegion(building: CampusBuilding(id: 1, name: "빈 건물", levels: 1, undergroundLevels: 0, rings: [])) == nil, "No outline, no region")
