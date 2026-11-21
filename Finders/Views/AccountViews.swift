@@ -183,6 +183,12 @@ private struct AndroidSignupView: View {
     @State private var code = ""
     @State private var busy = false
     @State private var error: String?
+    // App Review 1.2: users agree to the terms (no tolerance for objectionable content or abuse)
+    // and the privacy policy before an account is created. Both are required, on a screen of their
+    // own before the name is asked.
+    @State private var agreedTerms = false
+    @State private var agreedPrivacy = false
+    @State private var consentDone = false
     @FocusState private var fieldFocused: Bool
 
     private var email: String { emailPrefix.trimmed + "@konkuk.ac.kr" }
@@ -222,8 +228,13 @@ private struct AndroidSignupView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if step < 4 {
-                AccountBackBar { if step == 0 { dismiss() } else { step -= 1; error = nil; fieldFocused = false } }.disabled(busy)
+            if !consentDone {
+                consentScreen
+            } else if step < 4 {
+                AccountBackBar {
+                    error = nil; fieldFocused = false
+                    if step == 0 { consentDone = false } else { step -= 1 }
+                }.disabled(busy)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(title).font(accountFont(24, "Bold")).lineSpacing(6).padding(.top, 60)
@@ -309,6 +320,54 @@ private struct AndroidSignupView: View {
     private var inputUnderline: some View {
         Rectangle().fill(inputError != nil ? AccountColors.error : fieldFocused ? AccountColors.loginGreen : AccountColors.line)
             .frame(height: fieldFocused ? 2 : 1)
+    }
+
+    /// First screen of the signup: both agreements, then "동의하고 계속하기" opens the name step.
+    @ViewBuilder private var consentScreen: some View {
+        AccountBackBar { dismiss() }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("약관에 동의해주세요").font(accountFont(24, "Bold")).lineSpacing(6).padding(.top, 60)
+                Text("찾을건대를 이용하려면 아래 내용에 동의해야 해요.").font(accountFont(14, "Medium"))
+                    .foregroundStyle(AccountColors.gray).padding(.top, 15)
+                consent.padding(.top, 40)
+            }.padding(.horizontal, 20).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        accountBottomButton("동의하고 계속하기", enabled: agreedTerms && agreedPrivacy) { consentDone = true }
+            .padding(.horizontal, 20).padding(.vertical, 20)
+    }
+
+    private var consent: some View {
+        let all = Binding(get: { agreedTerms && agreedPrivacy }, set: { agreedTerms = $0; agreedPrivacy = $0 })
+        return VStack(alignment: .leading, spacing: 4) {
+            consentRow("전체 동의", isOn: all, document: nil, weight: "Bold", size: 16)
+            Rectangle().fill(AccountColors.line).frame(height: 1).padding(.vertical, 8)
+            consentRow("[필수] 이용약관에 동의합니다", isOn: $agreedTerms, document: SupportLinks.terms)
+            consentRow("[필수] 개인정보 처리방침에 동의합니다", isOn: $agreedPrivacy, document: SupportLinks.privacyPolicy)
+            Text("부적절한 게시글이나 다른 이용자를 괴롭히는 행위는 허용되지 않으며, 신고되면 게시글 삭제와 이용 제한이 이루어질 수 있습니다.")
+                .font(accountFont(12)).foregroundStyle(AccountColors.gray).lineSpacing(3).padding(.top, 10)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// `document` nil shows no "보기" link.
+    private func consentRow(_ text: String, isOn: Binding<Bool>, document: URL?, weight: String = "Medium", size: CGFloat = 14) -> some View {
+        HStack(spacing: 8) {
+            Button { isOn.wrappedValue.toggle() } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: isOn.wrappedValue ? "checkmark.square.fill" : "square").font(.system(size: 22))
+                        .foregroundStyle(isOn.wrappedValue ? AccountColors.loginGreen : AccountColors.line)
+                    Text(text).font(accountFont(size, weight)).foregroundStyle(.black)
+                }.frame(minHeight: 40).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityAddTraits(isOn.wrappedValue ? .isSelected : [])
+            Spacer(minLength: 4)
+            if let document {
+                Link(destination: document) {
+                    Text("보기").font(accountFont(13, "Medium")).underline().foregroundStyle(AccountColors.gray)
+                        .frame(minWidth: 44, minHeight: 40)
+                }.accessibilityLabel(text.replacingOccurrences(of: "에 동의합니다", with: " 보기"))
+            }
+        }
     }
 
     private func advance() {
@@ -412,6 +471,11 @@ struct ProfileView: View {
                 Section {
                     Link(destination: SupportLinks.privacyPolicy) {
                         SettingsRow(icon: "lock.doc.fill", color: Color(hex: 0x007AFF), title: "개인정보 처리방침")
+                    }
+                    if let terms = SupportLinks.terms {
+                        Link(destination: terms) {
+                            SettingsRow(icon: "doc.text.fill", color: Color(hex: 0x5856D6), title: "이용약관")
+                        }
                     }
                     Link(destination: SupportLinks.contactMail) {
                         SettingsRow(icon: "envelope.fill", color: Color(hex: 0x34C759), title: "문의하기")
@@ -743,4 +807,6 @@ enum SupportLinks {
     static let contactAddress = "yjwon20@konkuk.ac.kr"
     static let privacyPolicy = URL(string: "https://cypress-monkey-570.notion.site/41129506e322803fafc1eae07ce4925c")!
     static let contactMail = URL(string: "mailto:\(contactAddress)")!
+    /// Terms of service page; nil would hide the "보기" link at signup and the 마이페이지 row.
+    static let terms: URL? = URL(string: "https://cypress-monkey-570.notion.site/41f29506e32280d9ad75c85fc66dc6e7")
 }
