@@ -1,13 +1,15 @@
 import Foundation
 
 // Server PR #61 (2026-11-10, docs/notification-inbox.md): the inbox and settings API exists only when the
-// server runs with FINDERS_NOTIFICATIONS_ENABLED=true. Android has no screen for it yet.
+// server runs with FINDERS_NOTIFICATIONS_ENABLED=true. PR #63 (2026-11-18) adds comment notifications.
 
 /// `NotificationInbox.Item`. Unread notifications of one chat room arrive as a single row whose
-/// `body`/`messageId` belong to the newest message; read rows stay separate.
+/// `body`/`messageId` belong to the newest message; read rows stay separate. A comment on the
+/// user's own post is one row per comment: the chat fields are null and `postType`, `postId` and
+/// `commentId` name the post.
 struct InboxNotification: Decodable, Identifiable, Hashable {
     let id: String              // UUID
-    let type: String            // CHAT today; comment and similar-post kinds are later server stages
+    let type: String            // CHAT or COMMENT; similar-post notifications are a later server stage
     let roomId: Int64?
     let messageId: Int64?
     let title: String?
@@ -16,6 +18,9 @@ struct InboxNotification: Decodable, Identifiable, Hashable {
     let createdAt: String?      // Instant
     let readAt: String?         // Instant, null while unread
     let unreadMessages: Int64?
+    let postType: String?       // LOST or FOUND, comment rows only
+    let postId: Int64?
+    let commentId: Int64?
 
     var isUnread: Bool { readAt == nil }
     var titleLabel: String { title.nonBlank ?? "새 알림" }
@@ -26,10 +31,10 @@ struct InboxNotification: Decodable, Identifiable, Hashable {
         return "새 메시지 \(count > 99 ? "99+" : String(count))개"
     }
     var timeLabel: String { createdAt.map(ServerDate.relative) ?? "" }
-    /// Screen the row opens. Only chat rows carry a target today.
+    /// Screen the row opens, by the same rule as a push tap: the chat room, or the post a comment
+    /// was written on. Nil when the row names no usable target.
     var target: NotificationTarget? {
-        guard type.uppercased() == "CHAT", let roomId, roomId > 0 else { return nil }
-        return .chat(roomID: roomId)
+        NotificationTarget(type: type, roomId: roomId.map { String($0) }, postId: postId.map { String($0) }, postType: postType)
     }
     var symbolName: String {
         switch type.uppercased() {

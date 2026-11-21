@@ -26,5 +26,8 @@
 <!-- Register with FCM by Firebase installation ID (FID) instead of a registration token: the server
      addresses devices with Admin SDK setFid, which answers UNREGISTERED for a plain Installations ID. -->
 <key>FirebaseMessagingInstallationIdEnabled</key><true/>
+<!-- 분실물 예방 알림: region monitoring of the buildings the user chose. The location stays on the device. -->
+<key>NSLocationWhenInUseUsageDescription</key><string>지정한 건물을 떠날 때 소지품 알림을 보내기 위해 위치를 사용합니다. 위치는 기기 안에서만 쓰이며 서버로 전송되지 않습니다.</string>
+<key>NSLocationAlwaysAndWhenInUseUsageDescription</key><string>앱을 닫아 두어도 지정한 건물을 떠날 때 소지품 알림을 보내기 위해 위치를 사용합니다. 위치는 기기 안에서만 쓰이며 서버로 전송되지 않습니다.</string>
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 </dict></plist>

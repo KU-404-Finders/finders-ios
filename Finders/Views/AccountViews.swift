@@ -331,6 +331,7 @@ struct ProfileView: View {
     var onSearch: () -> Void = {}
     @EnvironmentObject private var session: AppSession
     @AppStorage("showMatchScores") private var showMatchScores = false
+    @ObservedObject private var leaveReminder = LeaveReminderMonitor.shared
     @State private var dialog: ProfileDialog?
     @State private var myPosts: ItemType?
     @State private var busy = false
@@ -375,6 +376,11 @@ struct ProfileView: View {
                     NavigationLink { NotificationSettingsView() } label: {
                         SettingsRow(icon: "bell.badge.fill", color: Color(hex: 0xFF3B30), title: "알림 설정")
                     }
+                    // Device-only reminder when leaving a chosen building (LeaveReminderMonitor).
+                    NavigationLink { LeaveReminderSettingsView() } label: {
+                        SettingsRow(icon: "figure.walk", color: Color(hex: 0xFF9500), title: "분실물 예방 알림",
+                                    value: leaveReminder.settings.enabled ? "켬" : "끔")
+                    }
                 } header: { sectionHeader("알림") }
                 Section {
                     Toggle(isOn: $showMatchScores) {
@@ -401,6 +407,16 @@ struct ProfileView: View {
                         sectionFooter("신고, 사용자 및 게시글을 관리합니다.")
                     }
                 }
+                // App Review 5.1.1(i) asks for the privacy policy inside the app, 1.2 and 1.5 for a way
+                // to reach the developer. Both open outside the app (browser, Mail).
+                Section {
+                    Link(destination: SupportLinks.privacyPolicy) {
+                        SettingsRow(icon: "lock.doc.fill", color: Color(hex: 0x007AFF), title: "개인정보 처리방침")
+                    }
+                    Link(destination: SupportLinks.contactMail) {
+                        SettingsRow(icon: "envelope.fill", color: Color(hex: 0x34C759), title: "문의하기", value: SupportLinks.contactAddress)
+                    }
+                } header: { sectionHeader("지원") }
                 Section {
                     Button { dialog = .logout } label: {
                         Text("로그아웃").font(accountFont(16)).foregroundStyle(AccountColors.green).frame(maxWidth: .infinity)
@@ -715,4 +731,12 @@ private func accountBottomButton(_ title: String, enabled: Bool, action: @escapi
 
 private func accountStateText(_ value: String, color: Color) -> some View {
     Text(value).font(accountFont(14)).foregroundStyle(color).frame(maxWidth: .infinity, maxHeight: .infinity)
+}
+
+/// Published developer contact and privacy policy (App Review 1.2, 1.5, 5.1.1(i)). The same policy
+/// URL goes into App Store Connect.
+enum SupportLinks {
+    static let contactAddress = "yjwon20@konkuk.ac.kr"
+    static let privacyPolicy = URL(string: "https://cypress-monkey-570.notion.site/41129506e322803fafc1eae07ce4925c")!
+    static let contactMail = URL(string: "mailto:\(contactAddress)")!
 }

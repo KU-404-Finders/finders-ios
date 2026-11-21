@@ -41,6 +41,7 @@ struct NotificationInboxView: View {
     @State private var unsupported: String?
     @State private var error: String?
     @State private var openRoom: ChatRoom?
+    @State private var openPost: FinderItem?
     @State private var confirmsDeleteAll = false
 
     private var hasUnread: Bool { items.contains(where: \.isUnread) }
@@ -70,7 +71,7 @@ struct NotificationInboxView: View {
                 } else if let error, items.isEmpty {
                     placeholder(symbol: "exclamationmark.triangle", title: "알림을 불러오지 못했습니다", message: error)
                 } else if items.isEmpty {
-                    placeholder(symbol: "bell", title: "받은 알림이 없습니다", message: "새 채팅이 오면 여기에 모입니다.")
+                    placeholder(symbol: "bell", title: "받은 알림이 없습니다", message: "새 채팅과 내 글에 달린 댓글이 여기에 모입니다.")
                 } else {
                     if let error {
                         Text(error).finderFont(13).foregroundStyle(FinderTheme.orange).listRowSeparator(.hidden)
@@ -100,6 +101,7 @@ struct NotificationInboxView: View {
         .task { await load(reset: true) }
         .onChange(of: unread.arrivals) { _, _ in Task { await load(reset: true) } }
         .navigationDestination(item: $openRoom) { ChatRoomView(room: $0) }
+        .navigationDestination(item: $openPost) { ItemDetailView(initialItem: $0) }
         .confirmationDialog("알림을 모두 삭제할까요?", isPresented: $confirmsDeleteAll, titleVisibility: .visible) {
             Button("전체 삭제", role: .destructive) { Task { await deleteAll() } }
             Button("취소", role: .cancel) {}
@@ -185,12 +187,23 @@ struct NotificationInboxView: View {
         working = true; defer { working = false }
         do {
             if item.isUnread { try await session.client.markNotificationRead(id: item.id) }
-            guard case .chat(let roomID)? = item.target else { await load(reset: true); return }
-            guard let room = try await session.client.findRoom(id: roomID) else {
-                error = "채팅방을 찾을 수 없습니다."; await load(reset: true); return
+            switch item.target {
+            case .chat(let roomID)?:
+                guard let room = try await session.client.findRoom(id: roomID) else {
+                    error = "채팅방을 찾을 수 없습니다."; await load(reset: true); return
+                }
+                error = nil; openRoom = room
+            case .post(let postID, let postType)?:
+                // Comment rows (server PR #63) open the post the comment was written on.
+                let post = try await session.client.item(type: postType, id: postID)
+                error = nil; openPost = post
+            case nil:
+                await load(reset: true)
             }
-            error = nil; openRoom = room
-        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+        } catch is CancellationError {
+        } catch let failure as APIError where failure.statusCode == 404 {
+            error = "삭제되었거나 찾을 수 없는 게시글입니다."; await load(reset: true)
+        } catch { self.error = error.localizedDescription }
     }
 
     @MainActor private func read(_ item: InboxNotification) async {

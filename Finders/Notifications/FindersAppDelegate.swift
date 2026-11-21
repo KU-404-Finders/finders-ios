@@ -22,8 +22,17 @@ final class FindersAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         configureFirebaseIfAvailable()
         // Harmless without the aps-environment entitlement: didFailToRegister is logged and nothing else changes.
         application.registerForRemoteNotifications()
+        // Region events relaunch the app in the background; the monitor must be listening by then.
+        LeaveReminderMonitor.shared.start()
         #if DEBUG
         // `xcrun simctl launch <udid> kr.ac.konkuk.finders.app -FindersNotificationTarget CHAT:3` acts like a notification tap.
+        if UserDefaults.standard.bool(forKey: "FindersWeatherProbe") {
+            Task {
+                print(await LeaveReminderWeather.probe())
+                fflush(stdout)
+                exit(0)
+            }
+        }
         if let value = UserDefaults.standard.string(forKey: "FindersNotificationTarget") {
             NotificationRouter.shared.openLaunchArgument(value)
         }

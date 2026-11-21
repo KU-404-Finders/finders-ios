@@ -4,4 +4,7 @@
 <!-- Used only when the project is generated with FINDERS_PUSH_ENTITLEMENTS=1 (paid developer team).
      Xcode rewrites aps-environment to "production" in App Store archives. -->
 <key>aps-environment</key><string>development</string>
+<!-- 분실물 예방 알림 reads the campus weather with WeatherKit. The App ID needs the WeatherKit
+     capability (developer.apple.com → Identifiers → Capabilities and App Services). -->
+<key>com.apple.developer.weatherkit</key><true/>
 </dict></plist>

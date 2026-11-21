@@ -9,6 +9,7 @@ struct ContractTests {
         try requestContracts()
         try frameContracts()
         try campusMapContracts()
+        try leaveReminderContracts()
         try await transportContracts()
         try await withdrawalContracts()
         print("PASS: model decoding, location JSON, multipart, STOMP fragmentation, campus map boundaries, API errors, refresh, withdrawal, and chat history contracts")
@@ -16,6 +17,71 @@ struct ContractTests {
 
     static func expect(_ condition: @autoclosure () -> Bool, _ description: String) throws {
         guard condition() else { throw TestFailure(description: description) }
+    }
+
+    /// 분실물 예방 알림: reminder text, stay length and the circle that stands for a building.
+    static func leaveReminderContracts() throws {
+        let items = [LeaveReminderItem(name: "우산", condition: .rain), LeaveReminderItem(name: "지갑", condition: .always),
+                     LeaveReminderItem(name: "이어폰", condition: .never)]
+        let rainy = LeaveReminderMessage.make(building: "공학관", items: items, isRaining: true)
+        try expect(rainy.subtitle == "들어올 때 비가 왔어요" && rainy.body == "공학관에서 나오셨어요. 우산, 지갑 챙기셨나요?", "Rain adds rain-only items and the rainy-day line")
+        let dry = LeaveReminderMessage.make(building: "공학관", items: items, isRaining: false)
+        try expect(dry.subtitle == nil && dry.body == "공학관에서 나오셨어요. 지갑 챙기셨나요?", "Dry weather leaves rain-only items out")
+        let unknown = LeaveReminderMessage.make(building: nil, items: items, isRaining: nil)
+        try expect(unknown.subtitle == nil && unknown.body == "지갑 챙기셨나요?", "Unknown weather is not treated as rain")
+        let none = LeaveReminderMessage.make(building: "새천년관", items: [items[2]], isRaining: true)
+        try expect(none.body == "새천년관에서 나오셨어요. 두고 온 물건이 없는지 확인해 보세요.", "No item to mention still reminds in general terms")
+
+        let suite = "finders.leaveReminder.tests"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let visits = LeaveReminderVisits(defaults: defaults)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        try expect(visits.entered(20, at: start), "The first report starts a stay")
+        try expect(!visits.entered(20, at: start.addingTimeInterval(600)), "A repeated \"inside\" report keeps the first time")
+        visits.recordRainAtEntry(20, raining: true)
+        try expect(visits.left(20, at: start.addingTimeInterval(16 * 60), dwell: 15 * 60) == LeaveReminderStay(rainedAtEntry: true),
+                   "A stay past the threshold reminds with the weather at entry")
+        try expect(visits.left(20, at: start.addingTimeInterval(17 * 60), dwell: 15 * 60) == nil, "One stay reminds once")
+        visits.entered(20, at: start)
+        try expect(visits.left(20, at: start.addingTimeInterval(3600), dwell: 60) == LeaveReminderStay(rainedAtEntry: nil),
+                   "Rain from an earlier stay does not carry over; unread weather stays unknown")
+        visits.recordRainAtEntry(20, raining: true)   // arrives after the stay ended
+        visits.entered(20, at: start)
+        try expect(visits.left(20, at: start.addingTimeInterval(3600), dwell: 60)?.rainedAtEntry == nil, "Weather that arrives after leaving is dropped")
+        visits.entered(9, at: start)
+        visits.recordRainAtEntry(9, raining: false)
+        try expect(visits.left(9, at: start.addingTimeInterval(5 * 60), dwell: 15 * 60) == nil, "A short stay does not remind")
+        visits.entered(9, at: start)
+        try expect(visits.left(9, at: start.addingTimeInterval(30 * 3600), dwell: 15 * 60) == nil, "A stay over a day is a missed exit")
+        visits.entered(9, at: start); visits.entered(20, at: start)
+        visits.recordRainAtEntry(20, raining: false)
+        visits.keepOnly([20])
+        try expect(visits.left(9, at: start.addingTimeInterval(3600), dwell: 60) == nil
+                   && visits.left(20, at: start.addingTimeInterval(3600), dwell: 60) == LeaveReminderStay(rainedAtEntry: false),
+                   "Deselected buildings lose their stay")
+
+        var settings = LeaveReminderSettings.load(from: defaults)
+        try expect(!settings.enabled && settings.dwellMinutes == 15 && settings.items.map(\.name) == ["우산"] && settings.items[0].condition == .rain, "Defaults: off, 15 minutes, only the umbrella on rainy arrivals")
+        try expect(settings.acceptedItemName("  노트북  ") == "노트북" && settings.acceptedItemName("우산") == nil && settings.acceptedItemName("   ") == nil,
+                   "Item names are trimmed; duplicates and blanks are refused")
+        settings.enabled = true; settings.buildingIDs = Array(1...30); settings.dwellMinutes = 30
+        settings.save(to: defaults)
+        let reloaded = LeaveReminderSettings.load(from: defaults)
+        try expect(reloaded.enabled && reloaded.dwellMinutes == 30 && reloaded.buildingIDs.count == LeaveReminderSettings.maxBuildings,
+                   "Settings persist and never exceed the iOS region limit")
+        try expect(LeaveReminderSettings.dwellLabel(15) == "15분 이상" && LeaveReminderSettings.dwellLabel(60) == "1시간 이상", "Stay labels")
+
+        let square = [CampusCoordinate(latitude: 37.5410, longitude: 127.0780), CampusCoordinate(latitude: 37.5410, longitude: 127.0790),
+                      CampusCoordinate(latitude: 37.5420, longitude: 127.0790), CampusCoordinate(latitude: 37.5420, longitude: 127.0780)]
+        let building = CampusBuilding(id: 20, name: "공학관", levels: 7, undergroundLevels: 0, rings: [square])
+        let region = LeaveReminderRegion(building: building)
+        try expect(region != nil && abs(region!.latitude - 37.5415) < 1e-9 && abs(region!.longitude - 127.0785) < 1e-9, "The region is centred on the outline")
+        try expect(region!.radius >= 100 && region!.radius <= 250, "The radius stays within what iOS detects reliably")
+        try expect(LeaveReminderRegion.buildingID(identifier: region!.identifier) == 20 && LeaveReminderRegion.buildingID(identifier: "other.20") == nil,
+                   "Region identifiers map back to buildings")
+        try expect(LeaveReminderRegion(building: CampusBuilding(id: 1, name: "빈 건물", levels: 1, undergroundLevels: 0, rings: [])) == nil, "No outline, no region")
     }
 
     static func modelContracts() throws {
@@ -137,6 +203,14 @@ struct ContractTests {
                    "An unread chat row stands for the room and opens it")
         try expect(!read.isUnread && read.unreadLabel == nil && read.titleLabel == "새 알림" && read.bodyLabel.isEmpty, "Read rows have no count; blank titles fall back")
         try expect(future.target == nil && future.isUnread && future.symbolName == "text.bubble.fill", "A later notification kind decodes without a chat target")
+        // Server PR #63: comment rows carry the post instead of a chat room, one row per comment.
+        let comment = try JSONDecoder().decode(InboxNotification.self, from: Data(#"{"id":"0b6a1c1e-52a4-4b7e-9d3a-6a0f6f1d2c11","type":"COMMENT","roomId":null,"messageId":null,"title":"이수민 · 검은색 카드지갑","body":"혹시 학생회관에서 보셨나요?","sequence":12,"createdAt":"2026-11-18T13:00:00.123456Z","readAt":null,"unreadMessages":1,"postType":"LOST","postId":100,"commentId":30}"#.utf8))
+        try expect(comment.target == .post(postID: 100, postType: .lost) && comment.isUnread && comment.unreadLabel == nil && comment.symbolName == "text.bubble.fill"
+                   && comment.commentId == 30, "A comment row opens its post and shows no message count")
+        let foundComment = try JSONDecoder().decode(InboxNotification.self, from: Data(#"{"id":"c","type":"COMMENT","sequence":13,"postType":"FOUND","postId":7,"commentId":1}"#.utf8))
+        try expect(foundComment.target == .post(postID: 7, postType: .found), "Found-post comments open the found post")
+        let brokenComment = try JSONDecoder().decode(InboxNotification.self, from: Data(#"{"id":"d","type":"COMMENT","sequence":14,"postType":"OTHER","postId":7}"#.utf8))
+        try expect(brokenComment.target == nil && unread.postId == nil && unread.commentId == nil, "An unknown post kind has no target; chat rows carry no post")
         try expect(ServerDate.parse("2026-11-10T12:21:07.538945Z") != nil
                    && abs(ServerDate.parse("2026-11-10T12:21:07.538945Z")!.timeIntervalSince(ServerDate.parse("2026-11-10T12:21:07Z")!)) < 1,
                    "Microsecond Instants parse as UTC")
