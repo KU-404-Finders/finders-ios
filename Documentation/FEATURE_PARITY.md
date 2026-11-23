@@ -53,7 +53,7 @@
 
 ## 원본 디자인과 자산
 
-- 로그인 로고: Android `res/drawable/img_lost_and_found_ku.png`를 수정 없이 iOS Asset Catalog의 동일 이름으로 복사했습니다. 원본 크기는 499×512, 로그인 표시 영역은 300×300입니다.
+- 로그인 로고: 2026-11-23부터 iOS는 글자 로고 `img_finders_wordmark.png`(927×240, 투명 배경)를 너비 230pt로 표시합니다. Android `res/drawable/img_lost_and_found_ku.png`(학교 캐릭터 포함)는 사용 허락을 받지 않아 iOS 번들에서 뺐고, 앱 아이콘도 캐릭터 없는 글자 아이콘으로 바꿨습니다.
 - 가입 완료·뒤로가기·채팅 이미지: `img_complete_signup_mark.png`, `img_left_arrow.png`, `img_chat.png` 원본을 동일 이름으로 재사용합니다.
 - 폰트: Android `ui/theme/Type.kt`에서 실제 사용하는 Pretendard Light / Regular / Medium / SemiBold / Bold의 OTF 파일을 `Finders/Resources/Fonts`로 그대로 복사하고 `UIAppFonts`에 등록했습니다. PostScript 이름은 `Pretendard-Light` 등 원본 그대로입니다.
 - 색상·형태: 로그인 버튼과 입력 포커스는 원본 `#4A6741`, 메인 상단/탭은 `#1B6425`, 탭 선택 영역은 `#E7F3E9`를 기준으로 합니다. `Color.kt`의 사용하지 않는 보라색 템플릿 팔레트를 새 디자인 기준으로 삼지 않았습니다.

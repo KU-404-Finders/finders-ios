@@ -46,10 +46,12 @@ struct WelcomeView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 0) {
-                    Spacer().frame(height: 28)
-                    Image("img_lost_and_found_ku").resizable().scaledToFit()
-                        .frame(width: 300, height: 300).accessibilityLabel("찾을건대 로고")
-                    Spacer().frame(height: 22)
+                    // Text-only wordmark since 2026-11-23: the university mascot is no longer used
+                    // anywhere in the app. The block keeps the form below the top third of the screen.
+                    Spacer().frame(height: 110)
+                    Image("img_finders_wordmark").resizable().scaledToFit()
+                        .frame(width: 230).accessibilityLabel("찾을건대 로고")
+                    Spacer().frame(height: 84)
                     VStack(alignment: .leading, spacing: 8) {
                         Text("학교 이메일").font(accountFont(12, "Bold")).foregroundStyle(Color(white: 85 / 255))
                         HStack(spacing: 12) {

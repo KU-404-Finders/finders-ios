@@ -12,6 +12,7 @@ struct CampusMapView: View {
 
     private let store = CampusStore.shared
     private static let zoomRange: ClosedRange<CGFloat> = 0.75...4
+    private static let osmCopyright = URL(string: "https://www.openstreetmap.org/copyright")!
     @State private var zoom: CGFloat = 1
     @State private var pan: CGSize = .zero
     @GestureState private var drag: CGSize = .zero
@@ -93,6 +94,14 @@ struct CampusMapView: View {
                     }.buttonStyle(.plain).accessibilityLabel("배율 초기화")
                 }.padding(5).background(.white.opacity(0.94), in: RoundedRectangle(cornerRadius: 14))
                     .shadow(color: .black.opacity(0.08), radius: 4, y: 2).padding(12)
+                // ODbL credit, shown on every map (Resources/Campus/ATTRIBUTION.txt). Opens the
+                // OpenStreetMap copyright page in the browser.
+                Link(destination: Self.osmCopyright) {
+                    Text("© OpenStreetMap").finderFont(10).foregroundStyle(Color(hex: 0x5C665C))
+                        .padding(.horizontal, 6).padding(.vertical, 3)
+                        .background(.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 6))
+                }.accessibilityLabel("지도 데이터 출처: OpenStreetMap 기여자")
+                    .padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 if store.loadingError != nil {
                     Text("지도 데이터를 불러오는 중입니다.").finderFont(14).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }

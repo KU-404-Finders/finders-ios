@@ -58,11 +58,6 @@ struct FinderPrimaryButton: ButtonStyle {
     }
 }
 
-struct FinderMark: View {
-    var size: CGFloat = 44
-    var body: some View { Image("img_lost_and_found_ku").resizable().scaledToFit().frame(width: size, height: size).accessibilityLabel("찾을건대 로고") }
-}
-
 /// Screen name centred on the green top bars; each screen lays its buttons over it.
 struct FinderTopBarTitle: View {
     let title: String
