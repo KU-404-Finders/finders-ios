@@ -138,7 +138,7 @@ struct ChatListView: View {
                         Color.clear.frame(height: 1).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
                             .onAppear { Task { await load(reset: false) } }
                     }
-                }.listStyle(.plain).scrollContentBackground(.hidden).refreshable { await load(reset: true) }
+                }.listStyle(.plain).scrollContentBackground(.hidden).finderRefreshable { await load(reset: true) }
             }
         }.background(.white).toolbar(.hidden, for: .navigationBar).navigationBarBackButtonHidden()
             .navigationDestination(item: $openRoom) { ChatRoomView(room: $0) }

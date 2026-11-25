@@ -81,7 +81,7 @@ struct ItemDetailView: View {
                         Spacer().frame(height: 20)
                     }.padding(.horizontal, 20).padding(.vertical, 16)
                 }.scrollDismissesKeyboard(.interactively)
-                    .refreshable { await load(); await loadMatches() }
+                    .finderRefreshable { await load(); await loadMatches() }
                 commentInput
             }.allowsHitTesting(!showDelete && !showReturn && moderationDialog == nil)
             if showDelete || showReturn {

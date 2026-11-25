@@ -78,7 +78,7 @@ struct AdminDashboardView: View {
                         menuCard(title: "관리자 작업 이력", description: "관리자 처리 및 삭제 작업의 이력을 확인합니다.")
                     }
                 }.buttonStyle(.plain).padding(20)
-            }.refreshable { await load() }
+            }.finderRefreshable { await load() }
         }.background(AdminColor.screenGray).toolbar(.hidden, for: .navigationBar).toolbar(.hidden, for: .tabBar)
             .task { await load() }
             .onChange(of: destination) { _, value in if value == nil { Task { await load() } } }
@@ -143,7 +143,7 @@ struct AdminReportListView: View {
                     if hasNext { Color.clear.frame(height: 1).onAppear { Task { await load(reset: false) } } }
                     if loading { ProgressView().tint(AdminColor.deepGreen).frame(maxWidth: .infinity).padding(.vertical, 12) }
                 }.padding(.horizontal, 20).padding(.vertical, 18)
-            }.refreshable { await load(reset: true) }
+            }.finderRefreshable { await load(reset: true) }
         }.background(AdminColor.screenGray).toolbar(.hidden, for: .navigationBar).toolbar(.hidden, for: .tabBar)
             .task { await load(reset: true) }
             .onChange(of: status) { _, _ in Task { await load(reset: true) } }
@@ -366,7 +366,7 @@ struct AdminUserListView: View {
                     if hasNext { Color.clear.frame(height: 1).onAppear { Task { await load(reset: false) } } }
                     if loading { ProgressView().tint(AdminColor.deepGreen).frame(maxWidth: .infinity).padding(.vertical, 12) }
                 }.padding(.horizontal, 20).padding(.vertical, 18)
-            }.refreshable { await load(reset: true) }
+            }.finderRefreshable { await load(reset: true) }
         }.background(AdminColor.screenGray).toolbar(.hidden, for: .navigationBar).toolbar(.hidden, for: .tabBar)
             .task { await load(reset: true) }
             .navigationDestination(item: $selected) { user in
@@ -530,7 +530,7 @@ struct AdminPostListView: View {
                         if hasNext { Color.clear.frame(height: 1).onAppear { Task { await load(reset: false) } } }
                         if loading { ProgressView().tint(AdminColor.deepGreen).frame(maxWidth: .infinity).padding(.vertical, 12) }
                     }.padding(.horizontal, 20).padding(.vertical, 18)
-                }.refreshable { await load(reset: true) }
+                }.finderRefreshable { await load(reset: true) }
             }.allowsHitTesting(deleting == nil)
             if let post = deleting { deleteDialog(post) }
         }.background(AdminColor.screenGray).toolbar(.hidden, for: .navigationBar).toolbar(.hidden, for: .tabBar)
@@ -622,7 +622,7 @@ struct AdminAuditLogView: View {
                     if hasNext { Color.clear.frame(height: 1).onAppear { Task { await load(reset: false) } } }
                     if loading { ProgressView().tint(AdminColor.deepGreen).frame(maxWidth: .infinity).padding(.vertical, 12) }
                 }.padding(.horizontal, 20).padding(.vertical, 18)
-            }.refreshable { await load(reset: true) }
+            }.finderRefreshable { await load(reset: true) }
         }.background(AdminColor.screenGray).toolbar(.hidden, for: .navigationBar).toolbar(.hidden, for: .tabBar)
             .task { await load(reset: true) }
     }

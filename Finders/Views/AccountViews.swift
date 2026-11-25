@@ -504,7 +504,7 @@ struct ProfileView: View {
                     }
                 }
             }.listStyle(.insetGrouped).scrollContentBackground(.hidden).contentMargins(.top, 16, for: .scrollContent)
-                .tint(AccountColors.green).disabled(busy).refreshable { await refresh() }
+                .tint(AccountColors.green).disabled(busy).finderRefreshable { await refresh() }
         }.background(SettingsStyle.canvas).foregroundStyle(.black).toolbar(.hidden, for: .navigationBar)
             .task { await refresh() }
             .navigationDestination(item: $myPosts) { MyPostsView(type: $0) }
@@ -629,7 +629,7 @@ private struct BlockedUsersView: View {
                         ForEach(blocks) { block in row(block) }
                         if hasMore { Color.clear.frame(height: 1).onAppear { Task { await load(reset: false) } } }
                     }.padding(.horizontal, 20).padding(.vertical, 18)
-                }.refreshable { await load(reset: true) }
+                }.finderRefreshable { await load(reset: true) }
             }
         }.background(AccountColors.canvas).foregroundStyle(.black).toolbar(.hidden, for: .navigationBar)
             .navigationBarBackButtonHidden().task { await load(reset: true) }
@@ -709,7 +709,7 @@ private struct MyPostsView: View {
                             NavigationLink { ItemDetailView(initialItem: item) } label: { postCard(item) }.buttonStyle(.plain)
                         }
                     }.padding(20)
-                }.refreshable { await load() }
+                }.finderRefreshable { await load() }
             }
         }.background(AccountColors.canvas).foregroundStyle(.black).toolbar(.hidden, for: .navigationBar)
             .navigationBarBackButtonHidden().task { await load() }

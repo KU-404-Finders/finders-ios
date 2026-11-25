@@ -77,6 +77,17 @@ struct SectionHeading: View {
     }
 }
 
+extension View {
+    /// Pull to refresh whose work survives the redraw it causes. SwiftUI cancels the task of a plain
+    /// `.refreshable` as soon as the action changes view state (setting a loading flag is enough), so
+    /// the request finished but its result was dropped and the list stayed as it was: in 1.0.1 a new
+    /// post only appeared after leaving the board and coming back. The work therefore runs in its own
+    /// task; the refresh indicator still waits for it to finish.
+    func finderRefreshable(_ action: @escaping @MainActor () async -> Void) -> some View {
+        refreshable { await Task { @MainActor in await action() }.value }
+    }
+}
+
 struct FinderEmptyState: View {
     let symbol: String
     let title: String

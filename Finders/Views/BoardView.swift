@@ -50,7 +50,7 @@ struct BoardView: View {
                             .buttonStyle(.plain).padding(.horizontal, 20)
                     }
                 }.padding(.vertical, 20).padding(.bottom, 58)
-            }.refreshable { await load() }
+            }.finderRefreshable { await load() }
                 .overlay(alignment: .bottomTrailing) {
                     Button { showsCompose = true } label: {
                         Image(systemName: "plus").font(.system(size: 24, weight: .semibold))

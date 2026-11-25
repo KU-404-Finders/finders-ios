@@ -93,7 +93,7 @@ struct NotificationInboxView: View {
                             .onAppear { Task { await load(reset: false) } }
                     }
                 }
-            }.listStyle(.plain).scrollContentBackground(.hidden).refreshable { await load(reset: true) }
+            }.listStyle(.plain).scrollContentBackground(.hidden).finderRefreshable { await load(reset: true) }
         }
         .background(.white).foregroundStyle(FinderTheme.ink)
         .toolbar(.hidden, for: .navigationBar).navigationBarBackButtonHidden()
@@ -296,7 +296,7 @@ struct NotificationSettingsView: View {
                     Section { ErrorNotice(message: error ?? "알림 설정을 불러오지 못했습니다.", retry: { Task { await load() } }) }
                 }
             }.listStyle(.insetGrouped).scrollContentBackground(.hidden).contentMargins(.top, 16, for: .scrollContent)
-                .tint(FinderTheme.green).refreshable { await load() }
+                .tint(FinderTheme.green).finderRefreshable { await load() }
         }
         .background(SettingsStyle.canvas).foregroundStyle(FinderTheme.ink)
         .toolbar(.hidden, for: .navigationBar).navigationBarBackButtonHidden()
