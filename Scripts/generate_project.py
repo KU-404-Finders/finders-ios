@@ -20,8 +20,8 @@ project.mkdir(exist_ok=True)
 FIREBASE_URL = 'https://github.com/firebase/firebase-ios-sdk.git'
 FIREBASE_MIN_VERSION = '13.0.0'
 FIREBASE_PRODUCTS = ['FirebaseMessaging', 'FirebaseInstallations']
-MARKETING_VERSION = '1.0.1'   # Android versionName 1.0.1
-BUILD_NUMBER = '12'           # TestFlight 1.0.1 (12): 학교 캐릭터를 뺀 글자 아이콘·로그인 로고, 지도 OpenStreetMap 출처 표기. Android versionCode는 6(1.0.5)
+MARKETING_VERSION = '1.0.2'   # App Store 업데이트 1.0.2. Android versionName은 1.1.1
+BUILD_NUMBER = '13'           # TestFlight 1.0.2 (13): 알림 탭 충돌 수정, 빈 게시판 안내 문구, 당겨서 새로고침 수정. Android versionCode는 8(1.1.1)
 
 def uid(value):
     return hashlib.sha1(value.encode()).hexdigest()[:24].upper()
