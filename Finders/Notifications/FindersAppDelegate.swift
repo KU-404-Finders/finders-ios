@@ -94,22 +94,34 @@ final class FindersAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         return .newData
     }
 
-    // MARK: UNUserNotificationCenterDelegate (called off the main actor; state is read on it)
+    // MARK: UNUserNotificationCenterDelegate
+    //
+    // The completion-handler forms are used on purpose. With the `async` forms Swift answers UIKit from a
+    // cooperative thread, and UIKit asserts (`_performBlockAfterCATransactionCommitSynchronizes:`) when the
+    // answer to a tap arrives off the main thread while the app is still in the background. 1.0.1 (12)
+    // crashed that way on every tap of a notification without a target, i.e. the leave reminder, which
+    // returned at once; chat and comment taps hopped to the main actor first and usually got away with it.
+    // Both handlers therefore do their work and call the handler on the main actor.
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        // Android skips display while logged out; iOS can only do that in the foreground.
-        let loggedIn = await MainActor.run { PushDeviceRegistrar.shared.isLoggedIn }
-        guard loggedIn else { return [] }
-        // The banner alone would leave the chat tab and icon badges stale until the next foreground return.
-        await MainActor.run { ChatUnreadStore.shared.notificationArrived() }
-        return [.banner, .list, .sound]
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        Task { @MainActor in
+            // Android skips display while logged out; iOS can only do that in the foreground.
+            guard PushDeviceRegistrar.shared.isLoggedIn else { completionHandler([]); return }
+            // The banner alone would leave the chat tab and icon badges stale until the next foreground return.
+            ChatUnreadStore.shared.notificationArrived()
+            completionHandler([.banner, .list, .sound])
+        }
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let target = NotificationTarget(userInfo: response.notification.request.content.userInfo) else { return }
-        await MainActor.run { NotificationRouter.shared.open(target: target) }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let target = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+            ? NotificationTarget(userInfo: response.notification.request.content.userInfo) : nil
+        Task { @MainActor in
+            if let target { NotificationRouter.shared.open(target: target) }
+            completionHandler()
+        }
     }
 }
 

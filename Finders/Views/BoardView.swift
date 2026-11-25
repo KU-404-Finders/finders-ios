@@ -42,8 +42,8 @@ struct BoardView: View {
                     }
                     if loading { ProgressView().frame(maxWidth: .infinity).padding(10) }
                     if let error { ErrorNotice(message: error, retry: { Task { await load() } }).padding(.horizontal, 20) }
-                    if !loading, error == nil, visiblePosts.isEmpty, let selectedCategory {
-                        FinderEmptyState(symbol: "", title: "", message: "\(selectedCategory) 분류의 분실물이 없습니다.")
+                    if !loading, error == nil, visiblePosts.isEmpty {
+                        FinderEmptyState(symbol: "", title: "", message: emptyMessage)
                     }
                     ForEach(visiblePosts, id: \.stableID) { item in
                         NavigationLink { ItemDetailView(initialItem: item) } label: { ItemCard(item: item, showStatus: false) }
@@ -67,6 +67,13 @@ struct BoardView: View {
         .onReceive(NotificationCenter.default.publisher(for: .findersModerationChanged)) { _ in Task { await load() } }
         .navigationDestination(isPresented: $showsSearch) { SearchView() }
         .navigationDestination(isPresented: $showsCompose) { ComposeView(type: type) }
+    }
+    /// Shown instead of a blank area when the list is empty, naming the filter that emptied it.
+    private var emptyMessage: String {
+        switch type {
+        case .lost: return selectedCategory.map { "\($0) 분류의 분실물이 없습니다." } ?? "분실물 게시글이 없습니다."
+        case .found: return selectedBuilding.map { "\($0)에 등록된 습득물 게시글이 없습니다." } ?? "습득물 게시글이 없습니다."
+        }
     }
     /// Posts after the category filter. Kinds are free text on the server, so they are matched
     /// through `ItemCategory.canonical`.
