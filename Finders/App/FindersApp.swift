@@ -32,7 +32,13 @@ struct FindersApp: App {
             .preferredColorScheme(.light)
             .task { await session.restore() }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { appDelegate.refreshInstallationID() }
+                guard phase == .active else { return }
+                appDelegate.refreshInstallationID()
+                Task { await FindersNotifications.removeMisdirected() }
+            }
+            // Login and logout change whose notifications may stay in Notification Center.
+            .onChange(of: session.isAuthenticated) { _, _ in
+                Task { await FindersNotifications.removeMisdirected() }
             }
         }
     }

@@ -10,6 +10,7 @@ struct ContractTests {
         try frameContracts()
         try campusMapContracts()
         try leaveReminderContracts()
+        try pushRecipientContracts()
         try await transportContracts()
         try await withdrawalContracts()
         print("PASS: model decoding, location JSON, multipart, STOMP fragmentation, campus map boundaries, API errors, refresh, withdrawal, and chat history contracts")
@@ -177,6 +178,54 @@ struct ContractTests {
         try expect(future.reason == "NEW_CODE", "An added server reason must not break decoding")
         let block = try JSONDecoder().decode(BlockReceipt.self, from: Data(#"{"blockedUserId":2,"createdAt":"2026-10-27T08:00:00Z"}"#.utf8))
         try expect(block.id == 2, "Block receipt decoding")
+    }
+
+    /// Server PR #67: a chat push names its receiver in `recipientUserId`; it is shown only to that
+    /// account, and the signed-in account is read from the token's `user_id` claim.
+    @MainActor
+    static func pushRecipientContracts() throws {
+        let chat: [AnyHashable: Any] = ["type": "CHAT", "recipientUserId": "42", "roomId": "123", "messageId": "456",
+                                         "aps": ["alert": ["title": "새 채팅 메시지", "body": "안녕하세요"]]]
+        try expect(PushRecipient(userInfo: chat) == .user(42), "The server sends the receiver as a string")
+        try expect(PushRecipient(userInfo: ["recipientUserId": NSNumber(value: 42)]) == .user(42), "A numeric receiver is accepted")
+        try expect(PushRecipient(userInfo: ["type": "COMMENT", "postId": "7"]) == .unaddressed, "Pushes without the key are not judged")
+        try expect(PushRecipient(userInfo: ["recipientUserId": "abc"]) == .unreadable && PushRecipient(userInfo: ["recipientUserId": "0"]) == .unreadable,
+                   "A receiver that is not a positive number is unreadable")
+        let own = PushRecipient.user(42)
+        try expect(own.allows(loggedIn: true, currentUserID: 42), "The named account sees its own push")
+        try expect(!own.allows(loggedIn: true, currentUserID: 7), "Another account on the same device does not")
+        try expect(!own.allows(loggedIn: false, currentUserID: nil) && !PushRecipient.unaddressed.allows(loggedIn: false, currentUserID: nil),
+                   "Nothing is shown while logged out")
+        try expect(PushRecipient.unaddressed.allows(loggedIn: true, currentUserID: 7), "Comment and match pushes are shown as before")
+        try expect(!PushRecipient.unreadable.allows(loggedIn: true, currentUserID: 7), "An unreadable receiver is never shown")
+        try expect(own.allows(loggedIn: true, currentUserID: nil), "A token without user_id cannot tell accounts apart, so the push is kept")
+        try expect(own.isMisdirected(loggedIn: true, currentUserID: 7) && own.isMisdirected(loggedIn: false, currentUserID: nil)
+                   && !own.isMisdirected(loggedIn: true, currentUserID: 42) && !PushRecipient.unaddressed.isMisdirected(loggedIn: false, currentUserID: nil),
+                   "Only notifications naming another account are cleared; unaddressed ones stay")
+
+        func token(_ payload: String) -> String {
+            let body = Data(payload.utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            return "header.\(body).signature"
+        }
+        let store = MemoryTokenStore()
+        let base = "http://contract-test.invalid:18081"
+        try expect(APIClient(baseURL: base, tokenStore: store).currentUserID == nil, "Logged out: no user ID")
+        try store.save(AuthTokens(accessToken: token(#"{"sub":"a@konkuk.ac.kr","user_id":42,"exp":4102444800}"#), refreshToken: "refresh"), for: base)
+        let api = APIClient(baseURL: base, tokenStore: store)
+        try expect(api.currentUserID == 42, "The signed-in user ID comes from the access token's user_id claim")
+        let registrar = PushDeviceRegistrar(defaults: UserDefaults(suiteName: "finders.contract.pushRecipient")!)
+        registrar.attach(api: api)
+        try expect(registrar.allows(.user(42)) && !registrar.allows(.user(7)) && registrar.allows(.unaddressed),
+                   "The registrar compares the push with the account signed in on this device")
+        try store.save(AuthTokens(accessToken: token(#"{"sub":"b@konkuk.ac.kr","user_id":7}"#), refreshToken: "refresh"), for: base)
+        let next = APIClient(baseURL: base, tokenStore: store)
+        registrar.attach(api: next)
+        try expect(!registrar.allows(.user(42)) && registrar.allows(.user(7)), "After the account changes, the earlier account's push is refused")
+        try store.save(AuthTokens(accessToken: "opaque", refreshToken: token(#"{"user_id":"9"}"#)), for: base)
+        try expect(APIClient(baseURL: base, tokenStore: store).currentUserID == 9, "A string claim and the refresh token are fallbacks")
+        try store.save(AuthTokens(accessToken: token(#"{"sub":"old@konkuk.ac.kr"}"#), refreshToken: "refresh"), for: base)
+        try expect(APIClient(baseURL: base, tokenStore: store).currentUserID == nil, "A token without the claim gives no ID")
     }
 
     /// Android NotificationTarget.kt parsing and FindersNotificationHelper tags.

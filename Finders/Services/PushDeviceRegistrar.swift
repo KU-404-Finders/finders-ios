@@ -35,6 +35,12 @@ final class PushDeviceRegistrar {
     func attach(api: APIClient) { self.api = api }
 
     var isLoggedIn: Bool { api?.hasCredentials ?? false }
+    var currentUserID: Int64? { api?.currentUserID }
+
+    /// Whether a push may be shown or opened for the account signed in on this device right now.
+    func allows(_ recipient: PushRecipient) -> Bool {
+        recipient.allows(loggedIn: isLoggedIn, currentUserID: currentUserID)
+    }
 
     /// Called whenever FCM confirms the FID registration (app start, APNs token set, foreground, rotation).
     func onInstallationIDUpdated(_ value: String) {

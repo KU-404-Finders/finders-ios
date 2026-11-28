@@ -89,6 +89,9 @@ final class FindersAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         #if canImport(FirebaseMessaging)
         if firebaseConfigured { Messaging.messaging().appDidReceiveMessage(userInfo) }
         #endif
+        // If the server ever adds `content-available` to its alert pushes, iOS wakes the app here in the
+        // background too, and a push the system has just shown for another account is taken down again.
+        await FindersNotifications.removeMisdirected()
         guard await FindersNotifications.showDataMessage(userInfo) else { return .noData }
         ChatUnreadStore.shared.notificationArrived()
         return .newData
@@ -105,9 +108,12 @@ final class FindersAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let recipient = PushRecipient(userInfo: notification.request.content.userInfo)
         Task { @MainActor in
-            // Android skips display while logged out; iOS can only do that in the foreground.
-            guard PushDeviceRegistrar.shared.isLoggedIn else { completionHandler([]); return }
+            // Android skips display while logged out or when the push names another account
+            // (`recipientUserId`); iOS can only do that here, in the foreground. In the background the
+            // system shows an alert push without running the app: see `removeMisdirected`.
+            guard PushDeviceRegistrar.shared.allows(recipient) else { completionHandler([]); return }
             // The banner alone would leave the chat tab and icon badges stale until the next foreground return.
             ChatUnreadStore.shared.notificationArrived()
             completionHandler([.banner, .list, .sound])
@@ -116,10 +122,13 @@ final class FindersAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
-        let target = response.actionIdentifier == UNNotificationDefaultActionIdentifier
-            ? NotificationTarget(userInfo: response.notification.request.content.userInfo) : nil
+        let userInfo = response.notification.request.content.userInfo
+        let target = response.actionIdentifier == UNNotificationDefaultActionIdentifier ? NotificationTarget(userInfo: userInfo) : nil
+        let recipient = PushRecipient(userInfo: userInfo)
         Task { @MainActor in
-            if let target { NotificationRouter.shared.open(target: target) }
+            // A notification the system showed for another account must not open that account's chat.
+            if let target, PushDeviceRegistrar.shared.allows(recipient) { NotificationRouter.shared.open(target: target) }
+            await FindersNotifications.removeMisdirected()
             completionHandler()
         }
     }

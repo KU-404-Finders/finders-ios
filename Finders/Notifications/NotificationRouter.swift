@@ -48,7 +48,8 @@ enum FindersNotifications {
     @MainActor
     static func showDataMessage(_ userInfo: [AnyHashable: Any]) async -> Bool {
         if let aps = userInfo["aps"] as? [String: Any], aps["alert"] != nil { return false }
-        guard PushDeviceRegistrar.shared.isLoggedIn else { return false }
+        let recipient = PushRecipient(userInfo: userInfo)
+        guard PushDeviceRegistrar.shared.allows(recipient) else { return false }
         func string(_ key: String) -> String? {
             if let value = userInfo[key] as? String { return value }
             if let number = userInfo[key] as? NSNumber { return number.stringValue }
@@ -65,6 +66,8 @@ enum FindersNotifications {
         var info = target?.userInfo ?? [:]
         if let type { info["type"] = type }
         if let messageID = string("messageId") { info["messageId"] = messageID }
+        // Kept on the local copy so a later account change can still tell whose notification this is.
+        if case .user(let id) = recipient { info[PushRecipient.key] = String(id) }
         content.userInfo = info
         let identifier = target?.tag(kind: type) ?? UUID().uuidString
         content.threadIdentifier = identifier
@@ -74,6 +77,28 @@ enum FindersNotifications {
         } catch {
             return false
         }
+    }
+}
+
+extension FindersNotifications {
+    /// Takes down notifications that name an account other than the one signed in (or any account,
+    /// while logged out). The app cannot stop iOS from showing an alert push that arrives while it is
+    /// in the background or closed, because none of its code runs then; this clears such leftovers as
+    /// soon as the app does run: on launch, on return to the foreground, on login and on logout.
+    @MainActor
+    static func removeMisdirected() async {
+        let loggedIn = PushDeviceRegistrar.shared.isLoggedIn, userID = PushDeviceRegistrar.shared.currentUserID
+        let center = UNUserNotificationCenter.current()
+        let stale: [String] = await withCheckedContinuation { continuation in
+            center.getDeliveredNotifications { delivered in
+                continuation.resume(returning: delivered.filter {
+                    PushRecipient(userInfo: $0.request.content.userInfo).isMisdirected(loggedIn: loggedIn, currentUserID: userID)
+                }.map(\.request.identifier))
+            }
+        }
+        guard !stale.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: stale)
+        NSLog("FindersPush: removed %d notification(s) addressed to another account", stale.count)
     }
 }
 

@@ -483,16 +483,29 @@ final class APIClient: ObservableObject {
 
     func freshAccessToken() async throws -> String {
         guard let tokens else { throw APIError.loginRequired }
-        let parts = tokens.accessToken.split(separator: ".")
-        if parts.count == 3 {
-            var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-            payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
-            if let data = Data(base64Encoded: payload), let claims = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let expiry = claims["exp"] as? Double, expiry < Date().timeIntervalSince1970 + 30 {
-                return try await refresh().accessToken
-            }
+        if let expiry = Self.claims(of: tokens.accessToken)?["exp"] as? Double, expiry < Date().timeIntervalSince1970 + 30 {
+            return try await refresh().accessToken
         }
         return tokens.accessToken
+    }
+
+    /// ID of the signed-in user, read from the token's `user_id` claim (server JwtProvider) so it is
+    /// known the moment the app starts, before `/users/me` answers. Nil when logged out or when the
+    /// token has no such claim. Used to drop pushes addressed to another account (`PushRecipient`).
+    var currentUserID: Int64? {
+        guard let tokens, let claims = Self.claims(of: tokens.accessToken) ?? Self.claims(of: tokens.refreshToken) else { return nil }
+        if let number = claims["user_id"] as? NSNumber { return number.int64Value }
+        return (claims["user_id"] as? String).flatMap(Int64.init)
+    }
+
+    /// Payload of a JWT, unverified: the server checks the signature, the app only reads fields.
+    private static func claims(of token: String) -> [String: Any]? {
+        let parts = token.split(separator: ".")
+        guard parts.count == 3 else { return nil }
+        var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
+        guard let data = Data(base64Encoded: payload) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
     private func saveTokens(_ tokens: AuthTokens) throws {
