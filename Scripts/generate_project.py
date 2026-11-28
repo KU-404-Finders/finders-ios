@@ -20,8 +20,8 @@ project.mkdir(exist_ok=True)
 FIREBASE_URL = 'https://github.com/firebase/firebase-ios-sdk.git'
 FIREBASE_MIN_VERSION = '13.0.0'
 FIREBASE_PRODUCTS = ['FirebaseMessaging', 'FirebaseInstallations']
-MARKETING_VERSION = '1.0.2'   # App Store 업데이트 1.0.2. Android versionName은 1.1.1
-BUILD_NUMBER = '13'           # TestFlight 1.0.2 (13): 알림 탭 충돌 수정, 빈 게시판 안내 문구, 당겨서 새로고침 수정. Android versionCode는 8(1.1.1)
+MARKETING_VERSION = '1.0.3'   # App Store 업데이트 1.0.3. Android versionName은 1.1.2
+BUILD_NUMBER = '14'           # TestFlight 1.0.3 (14): 채팅 푸시 수신자 확인(recipientUserId). Android versionCode는 9(1.1.2)
 
 def uid(value):
     return hashlib.sha1(value.encode()).hexdigest()[:24].upper()
