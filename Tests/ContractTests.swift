@@ -24,22 +24,13 @@ struct ContractTests {
     static func leaveReminderContracts() throws {
         let items = [LeaveReminderItem(name: "우산", condition: .rain), LeaveReminderItem(name: "지갑", condition: .always),
                      LeaveReminderItem(name: "이어폰", condition: .never)]
-        let rainy = LeaveReminderMessage.make(building: "공학관", items: items, rain: LeaveReminderRain(atEntry: true, atExit: false))
+        let rainy = LeaveReminderMessage.make(building: "공학관", items: items, isRaining: true)
         try expect(rainy.subtitle == "들어올 때 비가 왔어요" && rainy.body == "공학관에서 나오셨어요. 우산, 지갑 챙기셨나요?", "Rain adds rain-only items and the rainy-day line")
-        let dry = LeaveReminderMessage.make(building: "공학관", items: items, rain: LeaveReminderRain(atEntry: false, atExit: false))
+        let dry = LeaveReminderMessage.make(building: "공학관", items: items, isRaining: false)
         try expect(dry.subtitle == nil && dry.body == "공학관에서 나오셨어요. 지갑 챙기셨나요?", "Dry weather leaves rain-only items out")
-        let unknown = LeaveReminderMessage.make(building: nil, items: items, rain: LeaveReminderRain())
+        let unknown = LeaveReminderMessage.make(building: nil, items: items, isRaining: nil)
         try expect(unknown.subtitle == nil && unknown.body == "지갑 챙기셨나요?", "Unknown weather is not treated as rain")
-        // 2026-11-30: rain at either end of the stay counts.
-        let leaving = LeaveReminderMessage.make(building: "공학관", items: items, rain: LeaveReminderRain(atEntry: false, atExit: true))
-        try expect(leaving.subtitle == "지금 비가 오고 있어요" && leaving.body == "공학관에서 나오셨어요. 우산, 지갑 챙기셨나요?",
-                   "Rain that starts during the stay also brings up rain-only items")
-        let exitOnly = LeaveReminderMessage.make(building: "공학관", items: items, rain: LeaveReminderRain(atEntry: nil, atExit: true))
-        try expect(exitOnly.body == "공학관에서 나오셨어요. 우산, 지갑 챙기셨나요?", "A failed reading on the way in does not hide rain on the way out")
-        try expect(LeaveReminderRain(atEntry: true, atExit: nil).seen == true && LeaveReminderRain(atEntry: nil, atExit: false).seen == false
-                   && LeaveReminderRain(atEntry: false, atExit: nil).seen == false && LeaveReminderRain().seen == nil,
-                   "One dry reading is enough to say it did not rain; no reading says nothing")
-        let none = LeaveReminderMessage.make(building: "새천년관", items: [items[2]], rain: LeaveReminderRain(atEntry: true))
+        let none = LeaveReminderMessage.make(building: "새천년관", items: [items[2]], isRaining: true)
         try expect(none.body == "새천년관에서 나오셨어요. 두고 온 물건이 없는지 확인해 보세요.", "No item to mention still reminds in general terms")
 
         let suite = "finders.leaveReminder.tests"
