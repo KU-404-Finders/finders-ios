@@ -52,7 +52,7 @@ struct LeaveReminderSettingsView: View {
                                 .disabled(settings.acceptedItemName(newItem) == nil)
                         }
                     } footer: {
-                        footer("'비 올 때 받기'는 건물에 들어갈 때 비가 오고 있는 경우를 의미합니다. 항목을 왼쪽으로 밀면 삭제됩니다.")
+                        footer("'비 올 때 받기'는 건물에 들어갈 때나 나올 때 비가 오고 있는 경우를 의미합니다. 항목을 왼쪽으로 밀면 삭제됩니다.")
                     }
                     Section {
                         preview
@@ -118,7 +118,7 @@ struct LeaveReminderSettingsView: View {
     /// What the reminder would say after entering in the rain, with the current items.
     private var preview: some View {
         let name = CampusStore.shared.buildings.first { settings.buildingIDs.contains($0.id) }?.name
-        let message = LeaveReminderMessage.make(building: name, items: settings.items, isRaining: true)
+        let message = LeaveReminderMessage.make(building: name, items: settings.items, rain: LeaveReminderRain(atEntry: true))
         return VStack(alignment: .leading, spacing: 4) {
             Text(message.title).finderFont(15, .semibold).foregroundStyle(FinderTheme.ink)
             if let subtitle = message.subtitle { Text(subtitle).finderFont(13).foregroundStyle(SettingsStyle.secondary) }

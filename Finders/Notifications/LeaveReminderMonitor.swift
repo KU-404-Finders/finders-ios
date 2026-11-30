@@ -182,8 +182,8 @@ final class LeaveReminderMonitor: NSObject, ObservableObject {
         return settings.dwell
     }
 
-    /// A new stay begins: the weather is read now, because what matters for an umbrella is whether
-    /// it was raining on the way in. The reminder itself waits for the departure.
+    /// A new stay begins: the weather is read now, because rain on the way in means an umbrella was
+    /// carried in. It is read again on leaving (`left`). The reminder itself waits for the departure.
     private func entered(_ identifier: String) {
         guard settings.enabled, let id = LeaveReminderRegion.buildingID(identifier: identifier),
               visits.entered(id), settings.items.contains(where: { $0.condition == .rain }) else { return }
@@ -201,14 +201,20 @@ final class LeaveReminderMonitor: NSObject, ObservableObject {
         let name = CampusStore.shared.buildings.first { $0.id == id }?.name
         let hold = BackgroundHold()
         Task {
-            await post(building: name, rainedAtEntry: stay.rainedAtEntry, identifier: identifier)
+            // Rain at either end counts. The second lookup is skipped when it already rained on the way
+            // in, and when no item asks about rain.
+            var rain = LeaveReminderRain(atEntry: stay.rainedAtEntry)
+            if rain.atEntry != true, settings.items.contains(where: { $0.condition == .rain }) {
+                rain.atExit = await LeaveReminderWeather.isRaining()
+            }
+            await post(building: name, rain: rain, identifier: identifier)
             hold.end()
         }
     }
 
     /// Posts the reminder now. A second reminder for the same building replaces the first.
-    func post(building: String?, rainedAtEntry: Bool?, identifier: String) async {
-        let message = LeaveReminderMessage.make(building: building, items: settings.items, isRaining: rainedAtEntry)
+    func post(building: String?, rain: LeaveReminderRain, identifier: String) async {
+        let message = LeaveReminderMessage.make(building: building, items: settings.items, rain: rain)
         let content = UNMutableNotificationContent()
         content.title = message.title
         if let subtitle = message.subtitle { content.subtitle = subtitle }
@@ -222,7 +228,7 @@ final class LeaveReminderMonitor: NSObject, ObservableObject {
     func postPreview(building: String?) async -> LeaveReminderWeatherCheck {
         let needsWeather = settings.items.contains { $0.condition == .rain }
         let raining = needsWeather ? await LeaveReminderWeather.isRaining() : nil
-        await post(building: building, rainedAtEntry: raining, identifier: "findersLeaveReminderPreview")
+        await post(building: building, rain: LeaveReminderRain(atEntry: raining), identifier: "findersLeaveReminderPreview")
         guard needsWeather else { return .notNeeded }
         return raining.map { $0 ? .raining : .dry } ?? .failed
     }

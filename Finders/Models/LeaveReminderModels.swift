@@ -64,33 +64,53 @@ struct LeaveReminderSettings: Codable, Equatable {
     static func dwellLabel(_ minutes: Int) -> String { minutes >= 60 ? "\(minutes / 60)시간 이상" : "\(minutes)분 이상" }
 }
 
+/// Weather at the two ends of a stay. Rain at either end counts (2026-11-30): rain on the way in means
+/// an umbrella was carried in and may be forgotten once it stops; rain on the way out means one is
+/// needed now. Nil is a reading that failed.
+struct LeaveReminderRain: Equatable {
+    var atEntry: Bool?
+    var atExit: Bool?
+
+    /// True when it rained at either end; nil when neither reading succeeded, so nothing is guessed.
+    var seen: Bool? {
+        if atEntry == true || atExit == true { return true }
+        return atEntry == nil && atExit == nil ? nil : false
+    }
+
+    var note: String? {
+        if atEntry == true { return "들어올 때 비가 왔어요" }
+        return atExit == true ? "지금 비가 오고 있어요" : nil
+    }
+}
+
 /// Text of one reminder.
 struct LeaveReminderMessage: Equatable {
     let title: String
     let subtitle: String?
     let body: String
 
-    /// `isRaining` is the weather when the building was entered. Nil means it could not be read:
-    /// rain-only items are then left out rather than guessed. With no item to mention the reminder still asks in general terms, because the
-    /// user turned the feature on for this building.
-    static func make(building: String?, items: [LeaveReminderItem], isRaining: Bool?) -> LeaveReminderMessage {
+    /// Rain-only items are mentioned when it rained on the way in or is raining on the way out. When
+    /// the weather could not be read they are left out rather than guessed. With no item to mention
+    /// the reminder still asks in general terms, because the user turned the feature on for this building.
+    static func make(building: String?, items: [LeaveReminderItem], rain: LeaveReminderRain) -> LeaveReminderMessage {
         let names = items.filter { item in
             switch item.condition {
             case .always: return true
-            case .rain: return isRaining == true
+            case .rain: return rain.seen == true
             case .never: return false
             }
         }.map(\.name)
         let place = building.map { "\($0)에서 나오셨어요. " } ?? ""
         let question = names.isEmpty ? "두고 온 물건이 없는지 확인해 보세요." : "\(names.joined(separator: ", ")) 챙기셨나요?"
-        return LeaveReminderMessage(title: "소지품 챙기셨나요?", subtitle: isRaining == true ? "들어올 때 비가 왔어요" : nil, body: place + question)
+        return LeaveReminderMessage(title: "소지품 챙기셨나요?", subtitle: rain.note, body: place + question)
     }
 }
 
 /// A finished stay that was long enough to remind.
 struct LeaveReminderStay: Equatable {
     /// Weather when the building was entered: an umbrella is carried in when it rains on arrival and
-    /// forgotten when it has stopped by the time of leaving. Nil when the weather was not read.
+    /// forgotten when it has stopped by the time of leaving. Nil when the weather was not read. The
+    /// weather on leaving is read at that moment (`LeaveReminderRain`).
     let rainedAtEntry: Bool?
 }
 
