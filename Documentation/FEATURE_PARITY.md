@@ -6,7 +6,7 @@
 
 ## 로컬 로그인
 
-`admin@konkuk.ac.kr` / `aaaa1234`로 iOS 전용 서버에 로그인할 수 있습니다(일반 USER). 2026-11-09부터 로컬 ADMIN 계정 `finders.admin@konkuk.ac.kr`도 있습니다(`Backend/README.md`). 기존 가입 API와 로컬 Redis의 임시 인증 코드를 사용해 생성했고 실제 로그인·프로필 조회와 재실행의 동일 ID를 확인했습니다. 서버 역할은 `USER`입니다. Android의 관리자 메뉴 자체도 `showAdminMenu = true`와 로컬 샘플 신고 데이터를 사용하므로 새 서버 권한을 만들지 않았습니다.
+`admin@konkuk.ac.kr`로 iOS 전용 서버에 로그인할 수 있습니다(일반 USER). 2026-11-09부터 로컬 ADMIN 계정 `finders.admin@konkuk.ac.kr`도 있습니다(`Backend/README.md`). 기존 가입 API와 로컬 Redis의 임시 인증 코드를 사용해 생성했고 실제 로그인·프로필 조회와 재실행의 동일 ID를 확인했습니다. 서버 역할은 `USER`입니다. Android의 관리자 메뉴 자체도 `showAdminMenu = true`와 로컬 샘플 신고 데이터를 사용하므로 새 서버 권한을 만들지 않았습니다.
 
 ## 기능 비교
 
@@ -74,7 +74,7 @@
 ## 검증한 범위
 
 - 전용 Docker의 Spring Boot / PostgreSQL / Redis / AI 컨테이너가 모두 healthy.
-- 데모 분실·습득 게시글 각 3개, 사진 6장, 원래 데모 사용자 2명, 채팅방 1개 생성. 요청 로그인 계정 `admin@konkuk.ac.kr` / `aaaa1234`(이름 관리자, 일반 USER)를 별도로 추가했습니다. 기본 메시지 외에 Swift 연동 검증 메시지도 대화 내역에 남아 있습니다.
+- 데모 분실·습득 게시글 각 3개, 사진 6장, 원래 데모 사용자 2명, 채팅방 1개 생성. 요청 로그인 계정 `admin@konkuk.ac.kr`(이름 관리자, 일반 USER)를 별도로 추가했습니다. 기본 메시지 외에 Swift 연동 검증 메시지도 대화 내역에 남아 있습니다.
 - 프로필·목록·상세·사진·양방향 매칭·인증 STOMP 연결 실제 API 확인.
 - 데모 6개의 `text_status`, `image_status` 모두 `READY`.
 - 올바른 서명을 가진 만료 ACCESS JWT가 `GET /users/me`에서 실제 HTTP 403으로 거부됨을 확인하고, iOS REST의 사전 토큰 갱신에 반영.

@@ -19,18 +19,18 @@ Docker Desktop을 실행한 뒤 `finders-ios/Backend`에서 실행합니다.
 | API 명세 | `http://localhost:18081/swagger-ui/index.html` |
 | 채팅 WebSocket | `ws://localhost:18081/ws/chat` |
 
-| 데모 계정 | 비밀번호 | 이름 |
+| 데모 계정 | 비밀번호 위치 | 이름 |
 | --- | --- | --- |
-| **`admin@konkuk.ac.kr`** | **`aaaa1234`** | 관리자 (이름만, 서버 role은 USER) |
-| `finders.admin@konkuk.ac.kr` | `finders-admin-2026` | 로컬 ADMIN 계정(서버 PR #59 부트스트랩, 아래 참고) |
-| `ios.demo@konkuk.ac.kr` | `Finders2026` | 김건우 |
-| `ios.neighbor@konkuk.ac.kr` | `Finders2026` | 이수민 |
+| **`admin@konkuk.ac.kr`** | `scripts/seed.py` | 관리자 (이름만, 서버 role은 USER) |
+| `finders.admin@konkuk.ac.kr` | `compose.yml` | 로컬 ADMIN 계정(서버 PR #59 부트스트랩, 아래 참고) |
+| `ios.demo@konkuk.ac.kr` | `scripts/seed.py` | 김건우 |
+| `ios.neighbor@konkuk.ac.kr` | `scripts/seed.py` | 이수민 |
 
 실제 ADMIN 권한 계정은 서버 PR #59(2026-11-09)의 부트스트랩으로 만듭니다. `compose.yml`에 로컬 전용 값이 들어 있고 기본은 꺼져 있으므로, 처음 한 번만 `FINDERS_IOS_ADMIN_BOOTSTRAP=true docker compose -f Backend/compose.yml up -d --force-recreate --no-deps server`로 서버를 올리면 `finders.admin@konkuk.ac.kr`이 생성됩니다(그 뒤에는 변수 없이 올려도 계정은 유지). 기존 DB에는 `finders-server-api/deploy/sql/20261102-admin.sql`을 먼저 적용해야 합니다(2026-11-09 적용). 앱 로그인 화면에서는 `finders.admin`만 입력하면 됩니다.
 
 알림함·알림 설정 API(서버 PR #61)는 `compose.yml`의 `FINDERS_NOTIFICATIONS_ENABLED`로 켜며 로컬 기본값은 켜짐입니다. 스키마는 서버 시작 시 전용 Flyway 이력으로 자동 적용됩니다. 로컬에서는 푸시 발송이 꺼져 있어 알림함 기록만 쌓입니다. 끄려면 `FINDERS_IOS_NOTIFICATIONS=false docker compose -f compose.yml up -d server`로 다시 시작합니다.
 
-위 계정은 이 컴퓨터의 전용 개발 DB에만 존재합니다. 요청한 기본 로그인은 `admin@konkuk.ac.kr` / `aaaa1234`입니다. 이름은 `관리자`이고 서버의 일반 `USER` 계정이며, 이메일 이름을 이유로 운영 관리자 권한을 부여하지 않았습니다. 기존 두 데모 계정과 데이터는 그대로 보존했습니다. 분실 게시글 3개, 습득 게시글 3개, 사진 6장, 대화방 1개와 기본 샘플 메시지 1개를 만들었습니다. Swift 실제 연동 검사 후에는 개발 검증용 메시지도 추가되어 있습니다. 사진은 기존 프로젝트의 `experiments/Image Test`에 있는 실험용 이미지를 사용했습니다. 샘플 게시글의 작성자/내용은 데모용입니다.
+위 계정은 이 컴퓨터의 전용 개발 DB에만 존재합니다. 요청한 기본 로그인은 `admin@konkuk.ac.kr`입니다. 이름은 `관리자`이고 서버의 일반 `USER` 계정이며, 이메일 이름을 이유로 운영 관리자 권한을 부여하지 않았습니다. 기존 두 데모 계정과 데이터는 그대로 보존했습니다. 분실 게시글 3개, 습득 게시글 3개, 사진 6장, 대화방 1개와 기본 샘플 메시지 1개를 만들었습니다. Swift 실제 연동 검사 후에는 개발 검증용 메시지도 추가되어 있습니다. 사진은 기존 프로젝트의 `experiments/Image Test`에 있는 실험용 이미지를 사용했습니다. 샘플 게시글의 작성자/내용은 데모용입니다.
 
 요청 계정만 준비하거나 로그인 상태를 검증하려면 아래 명령을 실행합니다. 동일 계정이 있으면 정상 로그인만 검증하고 새로 생성하지 않습니다. 기본 `start.sh`에서도 자동 호출됩니다.
 
@@ -97,5 +97,5 @@ docker compose -f compose.yml up -d --force-recreate server
 - 분실/습득 상세 및 6장 이미지 HTTP 접근 성공.
 - 양방향 에어팟 추천 `COMPLETED`, 위치·텍스트·이미지 조합 점수 약 0.7631.
 - 기존 데모 두 계정 가입/로그인, STOMP 메시지 전송, REST 채팅 내역 조회 및 재접속 성공.
-- 요청 계정 `admin@konkuk.ac.kr` / `aaaa1234`를 일반 가입 API로 생성한 뒤 로그인 및 프로필 조회 성공. 재실행에서도 동일 user ID 3을 확인했고 DB role은 `USER`입니다.
+- 요청 계정 `admin@konkuk.ac.kr`를 일반 가입 API로 생성한 뒤 로그인 및 프로필 조회 성공. 재실행에서도 동일 user ID 3을 확인했고 DB role은 `USER`입니다.
 - Simulator 앱 실행은 하지 않았습니다.
